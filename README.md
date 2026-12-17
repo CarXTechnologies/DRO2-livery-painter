@@ -2,6 +2,8 @@
 
 [English](#english) | [Русский](#русский)
 
+![DRO2 Livery Painter](media/screenshot.webp)
+
 ---
 
 ## English
