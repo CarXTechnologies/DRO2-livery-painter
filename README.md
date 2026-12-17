@@ -9,7 +9,7 @@
 ## English
 
 The program turns a picture into a sticker made of primitive layers (ellipses, rectangles, triangles, lines, masks)
-for livery editor in **CarX Drift Racing Online 2**. Add the .json generated sticker in the livery editor with "Import generated sticker" button.
+for the livery editor in **CarX Drift Racing Online 2**. Add the generated .json sticker in the livery editor with "Import generated sticker" button.
 
 ### Requirements
 
