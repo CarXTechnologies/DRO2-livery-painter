@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+
+# Technical files of open windows
+_temp/
+
+# Local only: old versions and old ready-to-share builds
+_archive/
+for_sharing/
+*.zip
+
+# Generation results
+*.gen*.json
+*.analysis.json
+
+# Installer build
+build/
+installer/_cache/
+
+# internal notes (kept only in the internal repository)
+docs/

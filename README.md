@@ -1,0 +1,170 @@
+# DRO2 Livery Painter
+
+[Русский](#русский) | [English](#english)
+
+---
+
+## Русский
+
+Программа превращает картинку в стикер из слоев ливреи (эллипсы, прямоугольники, треугольники, линии, маски)
+для **CarX Drift Racing Online 2**. Готовый стикер загружается в игру кнопкой "Импорт сгенерированного стикера"
+в редакторе ливрей.
+
+### Что нужно
+
+- Windows 10 или 11 (64-бит).
+- Видеокарта **NVIDIA** - желательно RTX 20xx / GTX 16xx или новее, от 4 ГБ видеопамяти, драйвер 580 или новее.
+  Старые карты (GTX 9xx / 10xx) тоже работают. Без NVIDIA программа работает на процессоре, но во много раз медленнее.
+- Около 5 ГБ места на диске и интернет на время установки.
+
+### Установка
+
+1. Откройте [Releases](https://github.com/CarXTechnologies/DRO2-livery-painter/releases/latest) и скачайте
+   `DRO2LiveryPainter-Setup-<версия>.exe`.
+2. Запустите его. Если Windows предупредит - "Подробнее" → "Выполнить в любом случае".
+3. Выберите язык. Установщик проверит видеокарту и драйвер и скажет, все ли в порядке.
+4. Нажмите "Установить". Установщик скачает библиотеки для вашей видеокарты (около 2 ГБ) - это займет
+   несколько минут. Права администратора не нужны.
+
+Обновление - так же: запустите новый установщик поверх. Если библиотеки не изменились, он ничего не скачивает.
+Удаление - "Параметры Windows" → "Приложения" → DRO2 Livery Painter.
+
+### Подготовка картинки
+
+- Лучше всего - квадратная PNG с прозрачным фоном (персонаж без фона). Не квадратная картинка дополнится
+  прозрачными полями.
+- Прозрачный фон слоев не тратит. Картинка без прозрачности будет нарисована целиком, вместе с фоном.
+
+### Как пользоваться
+
+1. Перетащите картинку в окно или щелкните по панели "ИСХОДНИК".
+2. Выберите **пресет** (Быстро / Баланс / Качество), **метод** (какие фигуры использовать) и число **слоев**
+   (обычно 900; лимит игры - 3000 слоев на машину).
+3. По желанию отметьте **зоны** инструментами слева от исходника:
+   - зона качества - лица и важные мелкие детали, туда уйдет больше слоев;
+   - зона экономии (с точками) - то, что можно не детализировать.
+
+   Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны - форма (эллипс / прямоугольник),
+   правый клик по зоне или Delete - удалить.
+   Для картинок с плоскими заливками (логотипы, маскоты, cel-shading) включите **"ПЛОСКИЕ ЦВЕТА"** внизу исходника:
+   каждый слой возьмет ровно один из цветов картинки, без промежуточных оттенков и ореолов. Ползунок сводит похожие
+   оттенки, а исходник сразу показывает, как картинка упростится.
+4. Нажмите **"СГЕНЕРИРОВАТЬ"**. На кнопке видна оценка времени (на RTX 5070 Ti: от 2 до 12 минут в зависимости от
+   пресета). Во время генерации играть можно, но FPS просядет.
+5. Готовый результат сохраняется рядом с картинкой (`имя.gen900.json`). Таблица справа показывает варианты
+   с меньшим числом слоев - простым картинкам часто хватает 450-600, тогда на машину влезут две.
+6. Нажмите **"КОПИРОВАТЬ В GENERATED_STICKERS"** - вариант окажется в папке, откуда его читает игра.
+7. В игре: редактор ливрей → **"Импорт сгенерированного стикера"** → выберите файл.
+
+Почти у всех элементов окна есть подсказки - наведите на них мышь. Язык (RU / EN) - в правом верхнем углу.
+
+### Если что-то не так
+
+- **"Драйвер NVIDIA слишком старый"** - обновите драйвер: [nvidia.ru/drivers](https://www.nvidia.com/ru-ru/drivers/)
+  или приложение NVIDIA App.
+- **"Не хватило видеопамяти"** - закройте игру и другие тяжелые программы или выберите пресет "Быстро".
+- **Генерация очень медленная** - видеопамять занята игрой (окно предупредит) или видеокарта NVIDIA не найдена.
+- **Непредвиденная ошибка** - подробности сохраняются в `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
+  Пришлите этот файл разработчикам через [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
+- **Установка не удалась** - журнал установки лежит в папке программы: `install_log.txt`.
+
+### Приватность
+
+Программа ничего не отправляет в интернет. Установщик скачивает только библиотеки с pypi.org и pytorch.org
+(точные версии и контрольные суммы - в [installer/wheels.lock](installer/wheels.lock)).
+
+---
+
+## English
+
+The program turns a picture into a sticker made of livery layers (ellipses, rectangles, triangles, lines, masks)
+for **CarX Drift Racing Online 2**. Load the finished sticker in the livery editor with "Import generated sticker".
+
+### Requirements
+
+- Windows 10 or 11 (64-bit).
+- An **NVIDIA** graphics card - preferably RTX 20xx / GTX 16xx or newer, 4 GB of video memory, driver 580 or newer.
+  Older cards (GTX 9xx / 10xx) work too. Without NVIDIA the program runs on the processor, many times slower.
+- About 5 GB of disk space and an internet connection during installation.
+
+### Installation
+
+1. Open [Releases](https://github.com/CarXTechnologies/DRO2-livery-painter/releases/latest) and download
+   `DRO2LiveryPainter-Setup-<version>.exe`.
+2. Run it. If Windows shows a warning - "More info" → "Run anyway".
+3. Choose the language. The installer checks your graphics card and driver and tells you if anything is wrong.
+4. Press "Install". The installer downloads the libraries for your graphics card (about 2 GB) - it takes a few
+   minutes. No administrator rights needed.
+
+To update, run the new installer over the old version; if the libraries did not change, nothing is downloaded.
+To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
+
+### Preparing the picture
+
+- Best: a square PNG with a transparent background (a character without background). Non-square pictures get
+  transparent margins.
+- Transparent background costs no layers. A picture without transparency is painted entirely, background included.
+
+### How to use
+
+1. Drop a picture onto the window or click the "SOURCE" panel.
+2. Choose the **preset** (Fast / Balanced / Quality), the **method** (which shapes to use) and the number of
+   **layers** (usually 900; the game allows 3000 layers per car).
+3. Optionally mark **zones** with the tools left of the source:
+   - quality zone - faces and important small details get more layers;
+   - low-detail zone (dotted) - areas that need no detail.
+
+   Drag to draw a zone - a strength slider appears on it. Right-click a zone button to pick the shape
+   (ellipse / rectangle); right-click a zone or press Delete to remove it.
+   For pictures with flat fills (logos, mascots, cel-shading) turn on **"FLAT COLORS"** at the bottom of the source:
+   every layer takes exactly one of the picture's colors, no in-between shades or halos. The slider merges similar
+   shades, and the source shows right away how the picture will be simplified.
+4. Press **"GENERATE"**. The button shows the time estimate (on an RTX 5070 Ti from 2 to 12 minutes depending on
+   the preset). You can play meanwhile, but FPS will drop.
+5. The result is saved next to the picture (`name.gen900.json`). The table on the right shows variants with fewer
+   layers - simple pictures often need only 450-600, then two of them fit on one car.
+6. Press **"COPY TO GENERATED_STICKERS"** - the variant goes to the folder the game reads.
+7. In the game: livery editor → **"Import generated sticker"** → pick the file.
+
+Almost every control has a tooltip - hover over it. Language (RU / EN) is in the top right corner.
+
+### Troubleshooting
+
+- **"The NVIDIA driver is too old"** - update it: [nvidia.com/drivers](https://www.nvidia.com/drivers/) or the NVIDIA App.
+- **"Not enough video memory"** - close the game and other heavy programs, or choose the "Fast" preset.
+- **Generation is very slow** - the game occupies the video memory (the window warns about it) or no NVIDIA card was found.
+- **Unexpected error** - details are saved to `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
+  Send this file to the developers via [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
+- **Installation failed** - the installation log is in the program folder: `install_log.txt`.
+
+### Privacy
+
+The program sends nothing to the internet. The installer downloads only the libraries from pypi.org and
+pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/wheels.lock)).
+
+---
+
+## For developers
+
+- Run from source: Python 3.14, `pip install numpy pillow PySide6 torch --index-url ...` (see `installer/wheels.lock`
+  for the tested versions), then `DRO2 Livery Painter.bat` or `python livery_app.py`.
+- Without the window: `python livery_gen.py picture.png -n 900` (`--help` for all options).
+- Installer: `python installer/build.py build` (needs Inno Setup 6) → `build/out/DRO2LiveryPainter-Setup-<version>.exe`.
+  After updating libraries locally: `python installer/build.py lock`.
+- Release: set `VERSION` in `livery_app.py`, push the tag `v<VERSION>` - GitHub Actions builds Setup.exe and creates
+  a draft release ([.github/workflows/release.yml](.github/workflows/release.yml)).
+
+| Path | What |
+|---|---|
+| `livery_app.py` | the window (Qt / PySide6) |
+| `livery_gen.py` | the generator (PyTorch, GPU) |
+| `livery_optimizer.py` | layer pruning used by the generator |
+| `flat_palette.py` | flat-colour mode: palette of the picture and snapping to it |
+| `assets/` | icons and fonts of the window |
+| `data/` | shape textures and their in-game vinyl ids |
+| `installer/` | Setup.exe build: Inno Setup script, pinned libraries, build script |
+
+## License
+
+Code: [MIT](LICENSE), © CarX Technologies. The CarX / DRO2 names and logos are trademarks of CarX Technologies and
+are not covered by the license. Fonts: SIL Open Font License 1.1.

@@ -1,0 +1,44 @@
+{
+ "Primitives/kvadrat_1": {
+  "id": "PrimitivesA_kvadrat_1",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ },
+ "Primitives/treugolnik_1": {
+  "id": "PrimitivesA_treugolnik_1",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ },
+ "Primitives/Lineart_1": {
+  "id": "PrimitivesA_Lineart_1",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ },
+ "Primitives/Lineart_2": {
+  "id": "PrimitivesA_Lineart_2",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ },
+ "Primitives/Lineart_5": {
+  "id": "PrimitivesA_Lineart_5",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ },
+ "Primitives/Lineart_7": {
+  "id": "PrimitivesA_Lineart_7",
+  "flipped": "",
+  "minSize": 0.0,
+  "maxSize": 4.0,
+  "ncolors": 1
+ }
+}
