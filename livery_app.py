@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFi
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
 
 APP = "DRO2 Livery Painter"
-VERSION = "1.0.0"         # shown next to the logo; the installer and the release build take it from here
+VERSION = "1.0.1"         # shown next to the logo; the installer and the release build take it from here
 HERE = Path(__file__).resolve().parent
 ICONS = HERE / "assets" / "icons"
 FONTS = HERE / "assets" / "fonts"
@@ -49,6 +49,7 @@ TMP_ROOT = USER_DATA / "temp"
 CRASH_LOG = USER_DATA / "crash_log.txt"
 TMP_PREFIX = "session_"
 IMG_EXT = {".png", ".webp", ".jpg", ".jpeg"}
+IMG_FORMATS = ("PNG", "JPEG", "WEBP")    # the only decoders used for a player's picture, whatever its extension says
 
 PRESET_ARGS = [
     ["--iters", "500", "--greedy-batch", "256", "--greedy-rounds", "1"],
@@ -2268,7 +2269,7 @@ class MainWindow(QWidget):
         if self.running():
             return
         try:
-            img = Image.open(f).convert("RGBA")
+            img = Image.open(f, formats=IMG_FORMATS).convert("RGBA")
         except Exception as e:
             self._log("error", self.t("load_fail", err=e))
             return

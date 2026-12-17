@@ -65,6 +65,7 @@ Almost every control has a tooltip - hover over it. Language (RU / EN) is in the
 - **Generation is very slow** - the game occupies the video memory (the window warns about it) or no NVIDIA card was found.
 - **Unexpected error** - details are saved to `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Send this file to the developers via [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
+  Issues are public: the log may contain your Windows user name and folder paths - replace them before posting.
 - **Installation failed** - the installation log is in the program folder: `install_log.txt`.
 
 ### Privacy
@@ -138,6 +139,7 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 - **Генерация очень медленная** - видеопамять занята игрой (окно предупредит) или видеокарта NVIDIA не найдена.
 - **Непредвиденная ошибка** - подробности сохраняются в `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Пришлите этот файл разработчикам через [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
+  Issues видны всем: в журнале могут быть имя пользователя Windows и пути к папкам - замените их перед отправкой.
 - **Установка не удалась** - журнал установки лежит в папке программы: `install_log.txt`.
 
 ### Приватность
@@ -166,6 +168,19 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 | `assets/` | icons and fonts of the window |
 | `data/` | shape textures and their in-game vinyl ids |
 | `installer/` | Setup.exe build: Inno Setup script, pinned libraries, build script |
+
+## Code signing policy
+
+Release builds (`DRO2LiveryPainter-Setup-<version>.exe`) are built from this repository by GitHub Actions
+([release.yml](.github/workflows/release.yml)). Once code signing is set up, they are signed with free code signing
+provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [SergeiLeonidov](https://github.com/SergeiLeonidov)
+- Approvers: [SergeiLeonidov](https://github.com/SergeiLeonidov)
+
+Privacy: this program does not transfer any information to other networked systems unless specifically requested
+by the user. The installer downloads only the libraries listed in [installer/wheels.lock](installer/wheels.lock)
+from pypi.org and pytorch.org.
 
 ## License
 

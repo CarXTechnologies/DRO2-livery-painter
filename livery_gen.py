@@ -35,7 +35,8 @@ FLAT_MIN_SHARE = 0.25   # a layer may only take a colour that fills at least thi
 # ------------------------------------------------------------------ images
 
 def load_target(path, canvas, bg, straight=False):
-    im = Image.open(path).convert("RGBA").resize((canvas, canvas), Image.LANCZOS)
+    # only these decoders for the source picture, whatever its extension says
+    im = Image.open(path, formats=("PNG", "JPEG", "WEBP")).convert("RGBA").resize((canvas, canvas), Image.LANCZOS)
     a = np.asarray(im, np.float32) / 255
     alpha = a[..., 3:4]
     rgb = a[..., :3] * alpha + np.asarray(bg, np.float32) * (1 - alpha)

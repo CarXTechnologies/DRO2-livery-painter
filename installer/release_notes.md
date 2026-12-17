@@ -10,16 +10,10 @@
 
 ## What's new / Что нового
 
-**EN** First release.
-- Turns a picture into a sticker made of livery layers: ellipses, rectangles, triangles, lines, masks.
-- Fast / Balanced / Quality presets, choice of shapes and layer count, variants with fewer layers.
-- Quality and economy zones - more layers for faces and important details.
-- "Flat colors" mode for logos and mascots - no in-between shades or halos.
-- "Copy to Generated_Stickers" button - the sticker is ready in the game via "Import generated sticker".
+**EN**
+- Security: updated the Pillow image library to 13.0.0; the program now opens only PNG, JPEG and WebP pictures.
+- Updated filelock and setuptools.
 
-**RU** Первая версия.
-- Картинка превращается в стикер из слоев ливреи: эллипсы, прямоугольники, треугольники, линии, маски.
-- Пресеты Быстро / Баланс / Качество, выбор фигур и числа слоев, варианты с меньшим числом слоев.
-- Зоны качества и экономии - больше слоев на лица и важные детали.
-- Режим "Плоские цвета" для логотипов и маскотов - без промежуточных оттенков и ореолов.
-- Кнопка "Копировать в Generated_Stickers" - стикер сразу доступен в игре через "Импорт сгенерированного стикера".
+**RU**
+- Безопасность: библиотека картинок Pillow обновлена до 13.0.0, программа открывает только PNG, JPEG и WebP.
+- Обновлены filelock и setuptools.

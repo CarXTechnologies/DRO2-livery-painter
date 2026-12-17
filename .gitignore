@@ -18,5 +18,5 @@ for_sharing/
 build/
 installer/_cache/
 
-# internal notes (kept only in the internal repository)
+# local notes, not part of the repository
 docs/

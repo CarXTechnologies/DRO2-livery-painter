@@ -5,7 +5,7 @@
 #   Actions -> "Build Setup.exe" -> Run workflow                      -> Setup.exe only as a downloadable artifact.
 #
 # Code signing (SignPath Foundation) switches on by itself once the repository has the variable
-# SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN (see docs/SIGNPATH.md). Until then the release is unsigned.
+# SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN. Until then the release is unsigned.
 name: Build Setup.exe
 
 on:
