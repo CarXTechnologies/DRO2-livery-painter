@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFi
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
 
 APP = "DRO2 Livery Painter"
-VERSION = "1.0.2"         # shown next to the logo; the installer and the release build take it from here
+VERSION = "1.0.3"         # shown next to the logo; the installer and the release build take it from here
 HERE = Path(__file__).resolve().parent
 ICONS = HERE / "assets" / "icons"
 FONTS = HERE / "assets" / "fonts"
@@ -155,6 +155,7 @@ STRINGS = {
         "result_saved": "Result saved: {path}", "st_stopped": "Stopped",
         "st_stopped_saved": "Stopped - the {n}-layer result is saved",
         "error_exit": "Generation failed (code {code}) - turn on \"Show all\" to see the details",
+        "error_crash": "The generator crashed (code {code}) - usually a graphics driver or hardware hiccup. Try again; if it repeats, update the NVIDIA driver and turn off GPU / memory overclocking",
         "vram_low": "Only {free:.1f} GB of video memory is free (another program, e.g. the game, is using it).\n\n"
                     "Generation may run many times slower. Close the game first?\n\nStart anyway?",
         "vram_log": "Another program (a game?) is using a lot of video memory - close it, otherwise generation can be many times slower",
@@ -237,6 +238,7 @@ STRINGS = {
         "result_saved": "Результат сохранен: {path}", "st_stopped": "Остановлено",
         "st_stopped_saved": "Остановлено - результат на {n} слоев сохранен",
         "error_exit": "Генерация завершилась с ошибкой (код {code}) - включите \"Показать все\", чтобы увидеть подробности",
+        "error_crash": "Генератор аварийно завершился (код {code}) - обычно это сбой драйвера видеокарты или железа. Запустите ещё раз; если повторяется - обновите драйвер NVIDIA и отключите разгон видеокарты и памяти",
         "vram_low": "Свободно всего {free:.1f} ГБ видеопамяти (ее занимает другая программа, например игра).\n\n"
                     "Генерация может идти в разы медленнее. Лучше сначала закрыть игру.\n\nВсе равно запустить?",
         "vram_log": "Другая программа (игра?) занимает много видеопамяти - закройте её, иначе генерация может идти в разы медленнее",
@@ -2579,6 +2581,8 @@ class MainWindow(QWidget):
                 self._log("warn", self.t("st_stopped_saved", n=self._run_n))
             elif self._stopped:
                 self._log("info", self.t("st_stopped"))
+            elif code in (3221225477, 3221226505, -1073741819, -1073740791):   # access violation / fail-fast: native crash
+                self._log("error", self.t("error_crash", code=code))
             else:
                 self._log("error", self.t("error_exit", code=code))
             self.proc = None

@@ -137,6 +137,39 @@ def zone_mask(hw, zones, k, feather=0.0, weighted=False):
     return m
 
 
+ZONE_MAX_CROPS = 6   # joint optimisation renders every close-up on every step: dozens of zones would cost hours
+
+
+def zone_crops(faces, max_crops=ZONE_MAX_CROPS):
+    """Close-up boxes for the joint optimisation. Up to max_crops zones: one close-up each, as always. More: the pair
+    of similar-size zones whose common box adds the least extra area is merged, again and again (a small zone inside
+    a big one is never merged: e.g. the eyes would be seen from further away); if still too many, the biggest weakest
+    ones drop out. Every zone keeps its own strength on the importance map anyway."""
+    area = lambda b: max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+    bs = [(list(z), getattr(z, "strength", 1.0)) for z in faces]
+    while len(bs) > max_crops:
+        best = None
+        for i in range(len(bs)):
+            for j in range(i + 1, len(bs)):
+                (a, _), (b, _) = bs[i], bs[j]
+                aa, ab = area(a), area(b)
+                if min(aa, ab) / max(aa, ab) < 0.4:
+                    continue
+                inter = (max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])))
+                u = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                bloat = area(u) / (aa + ab - inter)          # 1 = the two zones fill their common box
+                if bloat <= 1.5 and (best is None or bloat < best[0]):
+                    best = (bloat, i, j, u)
+        if best is None:
+            break
+        _, i, j, u = best
+        bs[i] = (u, max(bs[i][1], bs[j][1]))
+        del bs[j]
+    if len(bs) > max_crops:
+        bs = sorted(bs, key=lambda e: (-e[1], area(e[0])))[:max_crops]
+    return [tuple(b) for b, _ in bs]
+
+
 def _box_mask(shape, faces, k):
     return zone_mask(shape, faces, k) > 0.5
 
@@ -923,7 +956,7 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
         levels[f] = (r, F.interpolate(target_t[None], (r, r), mode="area")[0],
                      F.interpolate(wmap_t[None, None], (r, r), mode="area")[0, 0])
     crops = []
-    for (x0, y0, x1, y1) in faces:
+    for (x0, y0, x1, y1) in zone_crops(faces):
         s = canvas_px / target_t.shape[-1]
         X0, Y0, X1, Y1 = (int(v / s) for v in (x0, y0, x1, y1))
         h = face_res; w = max(8, int(round(face_res * (x1 - x0) / (y1 - y0))))
@@ -1193,7 +1226,9 @@ def main(argv=None):
         DEV = "cpu"
     if args.stack_dump:   # every 3 minutes write where the program currently is (cheap; shows the spot if it hangs)
         import faulthandler
-        faulthandler.dump_traceback_later(180, repeat=True, file=open(args.stack_dump, "w", encoding="utf-8"))
+        dump = open(args.stack_dump, "w", encoding="utf-8")
+        faulthandler.enable(file=dump)   # a hard crash (driver / access violation) also writes where it happened
+        faulthandler.dump_traceback_later(180, repeat=True, file=dump)
     log = lambda m: print(m, flush=True)
     t0 = time.time()
     if DEV == "cpu":   # no usable graphics card: never run the GPU presets here (hours) - cap them to the CPU preset
@@ -1252,6 +1287,8 @@ def main(argv=None):
     prune_bg = list(np.clip(1 - straight[alpha > 0.5].mean(0), 0, 1)) if (alpha > 0.5).any() else [1.0, 0.0, 1.0]
     prune_target = straight * alpha[..., None] + np.asarray(prune_bg, np.float32) * (1 - alpha[..., None])
     log(f"device {DEV}, canvas {P}, faces {faces}")
+    if len(zone_crops(faces)) < len(faces):
+        log(f"quality zones: {len(faces)} -> {len(zone_crops(faces))} close-ups (overlapping ones merged - faster)")
     if DEV == "cuda":
         free, total = torch.cuda.mem_get_info()
         log(f"video memory free {free / 2**30:.1f} of {total / 2**30:.1f} GB")
