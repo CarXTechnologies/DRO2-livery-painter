@@ -30,6 +30,7 @@ A_MIN, A_MAX = 0.12, 0.995
 FLAT = {"pal": None, "onehot": None}   # flat-colour mode: palette [K,3] (torch) -> every layer opaque, colour strictly from it;
                                       # onehot [K,H,W] = where each palette colour is in the (snapped) picture
 FLAT_MIN_SHARE = 0.25   # a layer may only take a colour that fills at least this share of the area under it
+GREEDY_CHUNK_PX = 256 * 256 * 512   # greedy scores candidates in portions of this many coverage pixels (VRAM cap)
 
 
 # ------------------------------------------------------------------ images
@@ -154,16 +155,29 @@ def vram_check(force=False):
     if not force and now - _VRAM["last"] < 15:
         return
     _VRAM["last"] = now
-    free, _total = torch.cuda.mem_get_info()
-    if free < 3 * 2**30:
+    free, total = torch.cuda.mem_get_info()
+    ours = torch.cuda.memory_reserved()
+    others = total - free - ours                  # what the rest of the system (a game, the browser, Windows) holds
+    if free < 1 * 2**30 and others < 3 * 2**30:   # it is our own footprint: the settings are too heavy for this card
+        if not _VRAM.get("heavy"):
+            _VRAM["heavy"] = True
+            _VRAM["log"](f"HEAVY VRAM: these settings need almost all video memory ({total / 2**30:.0f} GB) "
+                         "- if it gets slow, choose fewer layers or the Balanced preset")
+    if free < 3 * 2**30 and others >= 3 * 2**30:
         if not _VRAM["low"]:
             _VRAM["low"] = True
-            _VRAM["log"]("LOW VRAM: another program (a game?) uses the video memory - generation may be many times slower")
+            _VRAM["log"](f"LOW VRAM: another program (a game?) holds {others / 2**30:.1f} GB of video memory "
+                         "- generation may be many times slower")
         torch.cuda.empty_cache()
-    elif _VRAM["low"]:
+    elif _VRAM["low"] and others < 2 * 2**30:
         _VRAM["low"] = False
         torch.cuda.empty_cache()
         _VRAM["log"]("video memory is free again - back to full speed")
+
+
+def vram_peak():
+    """' VRAM 7.4 GB' - peak video memory of this run so far (for logs players send), or '' on the CPU."""
+    return f"  VRAM {torch.cuda.max_memory_reserved() / 2**30:.1f} GB" if DEV == "cuda" else ""
 
 
 def effective_masks(hw, faces, lows, k, feather=True, weighted=False):
@@ -576,6 +590,9 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
     # sample centres proportionally to weighted error
     out = {k: [] for k in ("cx", "cy", "rx", "ry", "th", "col", "a", "kind")}
     t0 = time.time()
+    # candidates are scored in portions with a fixed pixel budget: peak video memory no longer grows with the batch
+    # (1024 candidates at once on the 384 raster filled a 16 GB card and spilled into slow system memory)
+    chunk = max(32, min(1024, GREEDY_CHUNK_PX // (res * res)))
 
     def evaluate(P):
         """All sums reduce to matmuls of the coverage matrix with a few per-pixel maps."""
@@ -590,8 +607,8 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
         maps1, maps2 = torch.cat(m1, 0), torch.cat(m2, 0)
         npair = len(Ts)
         gains, cols, ops = [], [], []
-        for i in range(0, cx.shape[0], 1024):
-            sl = slice(i, i + 1024)
+        for i in range(0, cx.shape[0], chunk):
+            sl = slice(i, i + chunk)
             m = coverage(cx[sl], cy[sl], rx[sl], ry[sl], th[sl], X, Y, px, 0.5, kd[sl]).reshape(-1, res * res)
             S1 = (m @ maps1.T).view(-1, npair, 4)          # per pair: sum W m R_c, sum W m R.C
             S2 = ((m * m) @ maps2.T).view(-1, npair, 5)    # per pair: sum W m^2, sum W m^2 C_c, sum W m^2 |C|^2
@@ -715,7 +732,7 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
         if placed >= next_log:
             next_log += 200
             e = float(sum((((T - C) ** 2).mean(0) * Wm).mean() for T, C in zip(Ts, Cs)) / len(Ts))
-            log(f"  greedy {placed}/{n_shapes}  weighted PSNR {10 * math.log10(1 / e):.2f} dB  [{time.time() - t0:.0f}s]")
+            log(f"  greedy {placed}/{n_shapes}  weighted PSNR {10 * math.log10(1 / e):.2f} dB  [{time.time() - t0:.0f}s]{vram_peak()}")
     kinds = np.bincount(np.array(out["kind"]), minlength=nk)
     log("  greedy shape usage: " + ", ".join(f"{BANK['paths'][i].split('/')[-1]}={c}" for i, c in sorted(enumerate(kinds), key=lambda x: -x[1]) if c))
     return {k: np.array(v) for k, v in out.items()}
@@ -931,7 +948,7 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
             if masks is not None:
                 masks.lrx.clamp_(min=math.log(2.0)); masks.lry.clamp_(min=math.log(2.0))
         if it % 100 == 0 or it == iters - 1:
-            log(f"  joint{tag} {it:4d}/{iters}  loss {loss.item():.6f}  [{time.time() - t0:.0f}s]")
+            log(f"  joint{tag} {it:4d}/{iters}  loss {loss.item():.6f}  [{time.time() - t0:.0f}s]{vram_peak() if it % 500 == 0 else ''}")
     BANK["level"] = 0
     return shapes
 

@@ -54,7 +54,7 @@ IMG_FORMATS = ("PNG", "JPEG", "WEBP")    # the only decoders used for a player's
 PRESET_ARGS = [
     ["--iters", "500", "--greedy-batch", "256", "--greedy-rounds", "1"],
     [],
-    ["--iters", "2500", "--greedy-batch", "1024", "--greedy-rounds", "3", "--overshoot", "1.5"],
+    ["--iters", "2500", "--greedy-rounds", "3"],   # same memory as Balanced: only longer polishing
 ]
 PRESET_MASKS = [0, 16, 64]    # starting "Max masks" per preset (Fast, Balanced, Quality); the player can type any value
 SHAPE_ARGS = ["ellipse", "ellipse,rect", "ellipse,rect,tri", "ellipse,rect,tri,line"]
@@ -64,8 +64,8 @@ METHOD_ICONS = [["Shape_Circle.svg"], ["Shape_Circle.svg", "Shape_Square.svg"],
 # seconds per 900 layers measured on an RTX 5070 Ti: (preset, lines?) -> (generation, analysis)
 # the window replaces these with its own measurements after each finished run (settings["timing"])
 DEFAULT_TIMING = {
-    "0|0": (85, 45), "1|0": (170, 55), "2|0": (400, 75),
-    "0|1": (125, 70), "1|1": (246, 87), "2|1": (570, 120),
+    "0|0": (85, 45), "1|0": (170, 55), "2|0": (280, 75),
+    "0|1": (125, 70), "1|1": (246, 87), "2|1": (400, 120),
 }
 PHASES = [  # regex, progress start, span, status key
     (re.compile(r"greedy (\d+)/(\d+)"), 0.02, 0.18, "st_greedy"),
@@ -115,7 +115,7 @@ STRINGS = {
         "copy": "Copy", "copy_all": "Copy all",
         "st_start": "Starting...", "st_greedy": "Placing layers", "st_joint1": "Refining all layers",
         "st_joint2": "Refining after pruning", "st_analysis": "Analysing layer count",
-        "tip_preset": "Fast - a draft in a couple of minutes. Balanced - the usual choice.\nQuality - slower, more accurate.",
+        "tip_preset": "Fast - a draft in a couple of minutes. Balanced - the usual choice.\nQuality - about 1.5x longer, a little more accurate in fine details.",
         "tip_method": "Which shapes to paint with. \"All + lines\" adds thin lines for dark outlines.",
         "tip_layers": "How many layers the sticker gets. The game allows 3000 layers per car.",
         "tip_masks": "Mask layers cut holes and notches out of the shapes below them. 0 - no masks.\n"
@@ -150,7 +150,8 @@ STRINGS = {
         "error_exit": "Generation failed (code {code}) - turn on \"Show all\" to see the details",
         "vram_low": "Only {free:.1f} GB of video memory is free (another program, e.g. the game, is using it).\n\n"
                     "Generation may run many times slower. Close the game first?\n\nStart anyway?",
-        "vram_log": "Low video memory - close the game, otherwise generation can be many times slower",
+        "vram_log": "Another program (a game?) is using a lot of video memory - close it, otherwise generation can be many times slower",
+        "vram_heavy": "These settings need almost all video memory - if generation gets slow, choose fewer layers or the Balanced preset",
         "vram_ok": "Video memory is free again - back to full speed",
         "not_square": "Not square {w}x{h} - it will be padded to a square with transparent margins",
         "no_alpha": "No transparent background - the background will be painted with layers too",
@@ -192,7 +193,7 @@ STRINGS = {
         "copy": "Копировать", "copy_all": "Копировать все",
         "st_start": "Запуск...", "st_greedy": "Расстановка слоев", "st_joint1": "Доводка всех слоев",
         "st_joint2": "Доводка после урезания", "st_analysis": "Анализ числа слоев",
-        "tip_preset": "Быстро - черновик за пару минут. Баланс - обычный выбор.\nКачество - дольше, но точнее.",
+        "tip_preset": "Быстро - черновик за пару минут. Баланс - обычный выбор.\nКачество - примерно в 1,5 раза дольше, чуть точнее в мелких деталях.",
         "tip_method": "Какими фигурами рисовать. \"Все + линии\" добавляет тонкие линии для темной обводки.",
         "tip_layers": "Сколько слоев будет в стикере. В игре лимит - 3000 слоев на машину.",
         "tip_masks": "Слои-маски вырезают дыры и выемки в фигурах под ними. 0 - без масок.\n"
@@ -227,7 +228,8 @@ STRINGS = {
         "error_exit": "Генерация завершилась с ошибкой (код {code}) - включите \"Показать все\", чтобы увидеть подробности",
         "vram_low": "Свободно всего {free:.1f} ГБ видеопамяти (ее занимает другая программа, например игра).\n\n"
                     "Генерация может идти в разы медленнее. Лучше сначала закрыть игру.\n\nВсе равно запустить?",
-        "vram_log": "Мало видеопамяти - закройте игру, иначе генерация может идти в разы медленнее",
+        "vram_log": "Другая программа (игра?) занимает много видеопамяти - закройте её, иначе генерация может идти в разы медленнее",
+        "vram_heavy": "Этим настройкам нужна почти вся видеопамять - если генерация пойдёт медленно, уменьшите число слоёв или выберите пресет «Баланс»",
         "vram_ok": "Видеопамять освободилась - скорость восстановлена",
         "not_square": "Не квадрат {w}x{h} - будет дополнен до квадрата прозрачными полями",
         "no_alpha": "Нет прозрачного фона - фон тоже будет нарисован слоями",
@@ -2462,6 +2464,8 @@ class MainWindow(QWidget):
             self._publish_main_result()
         if line.startswith("LOW VRAM"):
             self._log("warn", self.t("vram_log"))
+        if line.startswith("HEAVY VRAM"):
+            self._log("warn", self.t("vram_heavy"))
         if line.startswith("video memory is free again"):
             self._log("info", self.t("vram_ok"))
         if line.startswith("device cpu") and not self._gpu_unsupported:
