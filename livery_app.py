@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFi
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
 
 APP = "DRO2 Livery Painter"
-VERSION = "1.0.1"         # shown next to the logo; the installer and the release build take it from here
+VERSION = "1.0.2"         # shown next to the logo; the installer and the release build take it from here
 HERE = Path(__file__).resolve().parent
 ICONS = HERE / "assets" / "icons"
 FONTS = HERE / "assets" / "fonts"
@@ -55,8 +55,9 @@ PRESET_ARGS = [
     ["--iters", "500", "--greedy-batch", "256", "--greedy-rounds", "1"],
     [],
     ["--iters", "2500", "--greedy-rounds", "3"],   # same memory as Balanced: only longer polishing
+    ["--iters", "2500", "--greedy-batch", "1024", "--greedy-rounds", "3", "--overshoot", "1.5"],   # Max quality
 ]
-PRESET_MASKS = [0, 16, 64]    # starting "Max masks" per preset (Fast, Balanced, Quality); the player can type any value
+PRESET_MASKS = [0, 16, 32, 64]    # starting "Max masks" per preset (Fast, Balanced, Quality, Max); the player can type any value
 SHAPE_ARGS = ["ellipse", "ellipse,rect", "ellipse,rect,tri", "ellipse,rect,tri,line"]
 METHOD_ICONS = [["Shape_Circle.svg"], ["Shape_Circle.svg", "Shape_Square.svg"],
                 ["Shape_Circle.svg", "Shape_Square.svg", "Shape_Triangle.svg"],
@@ -64,8 +65,8 @@ METHOD_ICONS = [["Shape_Circle.svg"], ["Shape_Circle.svg", "Shape_Square.svg"],
 # seconds per 900 layers measured on an RTX 5070 Ti: (preset, lines?) -> (generation, analysis)
 # the window replaces these with its own measurements after each finished run (settings["timing"])
 DEFAULT_TIMING = {
-    "0|0": (85, 45), "1|0": (170, 55), "2|0": (280, 75),
-    "0|1": (125, 70), "1|1": (246, 87), "2|1": (400, 120),
+    "0|0": (85, 45), "1|0": (170, 55), "2|0": (280, 75), "3|0": (360, 75),
+    "0|1": (125, 70), "1|1": (246, 87), "2|1": (400, 120), "3|1": (520, 120),
 }
 PHASES = [  # regex, progress start, span, status key
     (re.compile(r"greedy (\d+)/(\d+)"), 0.02, 0.18, "st_greedy"),
@@ -95,7 +96,7 @@ C_DISABLED_BG = QColor(183, 194, 205, 51)
 STRINGS = {
     "en": {
         "livery_painter": "LIVERY PAINTER",
-        "preset": "Preset:", "presets": ["Fast", "Balanced", "Quality"],
+        "preset": "Preset:", "presets": ["Fast", "Balanced", "Quality", "Max quality"],
         "method": "Generation method:",
         "methods": ["Ellipses only", "Ellipses + rectangles", "Ellipses + rectangles + triangles", "All + lines"],
         "layers": "Layers:", "masks": "Max masks", "lines_max": "Lines at most", "lines_pct": "% of layers",
@@ -115,11 +116,11 @@ STRINGS = {
         "copy": "Copy", "copy_all": "Copy all",
         "st_start": "Starting...", "st_greedy": "Placing layers", "st_joint1": "Refining all layers",
         "st_joint2": "Refining after pruning", "st_analysis": "Analysing layer count",
-        "tip_preset": "Fast - a draft in a couple of minutes. Balanced - the usual choice.\nQuality - about 1.5x longer, a little more accurate in fine details.",
+        "tip_preset": "Fast - a draft in a couple of minutes. Balanced - the usual choice.\nQuality - about 1.5x longer, a little more accurate in fine details.\nMax quality - about 2x longer than Balanced, the most accurate.",
         "tip_method": "Which shapes to paint with. \"All + lines\" adds thin lines for dark outlines.",
         "tip_layers": "How many layers the sticker gets. The game allows 3000 layers per car.",
         "tip_masks": "Mask layers cut holes and notches out of the shapes below them. 0 - no masks.\n"
-                     "Set by the preset (Fast 0, Balanced 16, Quality 64); you can type your own. The game allows 128 masks per sticker.",
+                     "Set by the preset (Fast 0, Balanced 16, Quality 32, Max quality 64); you can type your own. The game allows 128 masks per sticker.",
         "tip_analyze": "After generation, check how many layers the picture really needs:\n"
                        "the table gets smaller variants to choose from.",
         "tip_lines": "At most this share of the layers is spent on lines.",
@@ -173,7 +174,7 @@ STRINGS = {
     },
     "ru": {
         "livery_painter": "LIVERY PAINTER",
-        "preset": "Пресет:", "presets": ["Быстро", "Баланс", "Качество"],
+        "preset": "Пресет:", "presets": ["Быстро", "Баланс", "Качество", "Макс. качество"],
         "method": "Метод генерации:",
         "methods": ["Только эллипсы", "Эллипсы + прямоугольники", "Эллипсы + прямоугольники + треугольники", "Все + линии"],
         "layers": "Слоев:", "masks": "Макс. масок", "lines_max": "Линии не больше", "lines_pct": "% слоев",
@@ -193,11 +194,11 @@ STRINGS = {
         "copy": "Копировать", "copy_all": "Копировать все",
         "st_start": "Запуск...", "st_greedy": "Расстановка слоев", "st_joint1": "Доводка всех слоев",
         "st_joint2": "Доводка после урезания", "st_analysis": "Анализ числа слоев",
-        "tip_preset": "Быстро - черновик за пару минут. Баланс - обычный выбор.\nКачество - примерно в 1,5 раза дольше, чуть точнее в мелких деталях.",
+        "tip_preset": "Быстро - черновик за пару минут. Баланс - обычный выбор.\nКачество - примерно в 1,5 раза дольше, чуть точнее в мелких деталях.\nМакс. качество - примерно в 2 раза дольше Баланса, самое точное.",
         "tip_method": "Какими фигурами рисовать. \"Все + линии\" добавляет тонкие линии для темной обводки.",
         "tip_layers": "Сколько слоев будет в стикере. В игре лимит - 3000 слоев на машину.",
         "tip_masks": "Слои-маски вырезают дыры и выемки в фигурах под ними. 0 - без масок.\n"
-                     "Ставится пресетом (Быстро 0, Баланс 16, Качество 64), можно вписать свое. В игре лимит - 128 масок на стикер.",
+                     "Ставится пресетом (Быстро 0, Баланс 16, Качество 32, Макс. качество 64), можно вписать свое. В игре лимит - 128 масок на стикер.",
         "tip_analyze": "После генерации проверить, сколько слоев реально нужно:\n"
                        "в таблице появятся варианты поменьше.",
         "tip_lines": "Не больше этой доли слоев уйдет на линии.",
@@ -1757,6 +1758,11 @@ class MainWindow(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(1100, 620)
         self.settings = load_settings()
+        tm = self.settings.get("timing", {})
+        if tm and not self.settings.get("timing_v2"):   # 1.0.x "Quality" (index 2) is now "Max quality" (index 3)
+            for k in [k for k in tm if k.startswith("2|")]:
+                tm["3|" + k[2:]] = tm.pop(k)
+            self.settings["timing_v2"] = True
         self.lang = self.settings.get("lang") or system_lang()
         self.vs = ViewState()
         self.src_path: Path | None = None
@@ -1928,7 +1934,8 @@ class MainWindow(QWidget):
             w.setGeometry(int(x), cy - height // 2, int(width), height)
             x += width + gap
         place(self.lbl_preset, self.lbl_preset.want_w(), px(24), px(8))
-        place(self.cb_preset, px(120), px(34), px(24))
+        place(self.cb_preset, max(px(120), int(max(text_w(t, font("b", 12)) for t in self.cb_preset.items())) + px(46)),
+              px(34), px(24))
         place(self.lbl_method, self.lbl_method.want_w(), px(24), px(8))
         place(self.cb_method, px(400), px(50), px(20))
         place(self.lbl_layers, self.lbl_layers.want_w(), px(24), px(8))
