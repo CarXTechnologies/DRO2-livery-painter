@@ -14,7 +14,7 @@ usage:
 """
 from __future__ import annotations
 
-import argparse, json, math, time
+import argparse, json, math, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +31,8 @@ FLAT = {"pal": None, "onehot": None}   # flat-colour mode: palette [K,3] (torch)
                                       # onehot [K,H,W] = where each palette colour is in the (snapped) picture
 FLAT_MIN_SHARE = 0.25   # a layer may only take a colour that fills at least this share of the area under it
 GREEDY_CHUNK_PX = 256 * 256 * 512   # greedy scores candidates in portions of this many coverage pixels (VRAM cap)
+# the CPU preset (also forced when there is no usable GPU): ~3x faster than Balanced on the CPU, a bit simpler result
+CPU_LIGHT = {"iters": 600, "res": 384, "greedy_batch": 256, "greedy_rounds": 1, "overshoot": 1.2}
 
 
 # ------------------------------------------------------------------ images
@@ -743,6 +745,8 @@ def place_masks(shapes, alpha, wmap, canvas_px, n_masks, res=256, batch=2048, da
     """Greedy subtract masks: cover painted pixels where the source is transparent, avoid the figure.
     hole (canvas-res map) instead of shapes: place masks before any paint, over the holes / notches of the figure."""
     g = torch.Generator(device=DEV).manual_seed(seed + 7)
+    if DEV == "cpu":
+        batch = min(batch, 512)
     al = F.interpolate(torch.as_tensor(alpha, device=DEV)[None, None], (res, res), mode="area")[0, 0]
     Wm = F.interpolate(torch.as_tensor(wmap, device=DEV)[None, None], (res, res), mode="area")[0, 0]
     if hole is not None:
@@ -1122,7 +1126,22 @@ def render_np(shapes_json, bg, canvas_px, size):
 
 # ------------------------------------------------------------------ main
 
+def probe_device():
+    """'cuda <name>' if the graphics card really runs our kernels, else 'cpu' (none / not NVIDIA / too old)."""
+    if not torch.cuda.is_available():
+        return "cpu"
+    try:
+        x = torch.ones(256, device="cuda")
+        float((x * 2).sum())
+        return "cuda " + torch.cuda.get_device_name(0)
+    except Exception:
+        return "cpu"
+
+
 def main(argv=None):
+    if "--probe" in (sys.argv[1:] if argv is None else argv):   # quick hardware check for the window
+        print("probe " + probe_device(), flush=True)
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("source")
     ap.add_argument("-n", "--layers", type=int, default=900)
@@ -1167,12 +1186,22 @@ def main(argv=None):
     ap.add_argument("--flat-colors", type=float, default=None, metavar="MERGE",
                     help="flat-colour mode: opaque layers in the picture's own palette; MERGE 0..100 = how strongly similar colours are merged")
     ap.add_argument("--stack-dump", help="file for periodic stack dumps (diagnosing a stuck run)")
+    ap.add_argument("--device", choices=("auto", "cpu"), default="auto", help="cpu = ignore the graphics card")
     args = ap.parse_args(argv)
+    global DEV
+    if args.device == "cpu":
+        DEV = "cpu"
     if args.stack_dump:   # every 3 minutes write where the program currently is (cheap; shows the spot if it hangs)
         import faulthandler
         faulthandler.dump_traceback_later(180, repeat=True, file=open(args.stack_dump, "w", encoding="utf-8"))
     log = lambda m: print(m, flush=True)
     t0 = time.time()
+    if DEV == "cpu":   # no usable graphics card: never run the GPU presets here (hours) - cap them to the CPU preset
+        changed = [k for k, v in CPU_LIGHT.items() if getattr(args, k) > v]
+        for k in changed:
+            setattr(args, k, CPU_LIGHT[k])
+        if changed:
+            log("CPU mode: light settings (" + ", ".join(f"{k}={CPU_LIGHT[k]}" for k in changed) + ")")
 
     global LINE_MAX_VALUE
     LINE_MAX_VALUE = args.line_max_value

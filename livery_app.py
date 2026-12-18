@@ -67,12 +67,18 @@ METHOD_ICONS = [["Shape_Circle.svg"], ["Shape_Circle.svg", "Shape_Square.svg"],
 DEFAULT_TIMING = {
     "0|0": (85, 45), "1|0": (170, 55), "2|0": (280, 75), "3|0": (360, 75),
     "0|1": (125, 70), "1|1": (246, 87), "2|1": (400, 120), "3|1": (520, 120),
+    "cpu|0": (505, 235), "cpu|1": (730, 340),   # Ryzen 7 7800X3D; a weaker processor corrects it after one run
 }
+# no usable graphics card: one light preset only (the generator caps heavier settings on the CPU by itself too)
+CPU_ARGS = ["--device", "cpu", "--iters", "600", "--res", "384", "--greedy-batch", "256", "--greedy-rounds", "1",
+            "--overshoot", "1.2"]
+CPU_MAX_SECONDS = 15 * 60    # above this estimate the CPU mode warns that there are too many layers
 PHASES = [  # regex, progress start, span, status key
-    (re.compile(r"greedy (\d+)/(\d+)"), 0.02, 0.18, "st_greedy"),
-    (re.compile(r"joint#1\s+(\d+)/(\d+)"), 0.20, 0.50, "st_joint1"),
-    (re.compile(r"joint#2\s+(\d+)/(\d+)"), 0.72, 0.15, "st_joint2"),
+    (re.compile(r"greedy (\d+)/(\d+)"), 0.02, 0.30, "st_greedy"),   # ~a third of the time on big layer counts
+    (re.compile(r"joint#1\s+(\d+)/(\d+)"), 0.32, 0.40, "st_joint1"),
+    (re.compile(r"joint#2\s+(\d+)/(\d+)"), 0.74, 0.13, "st_joint2"),
 ]
+RX_GREEDY_INIT = re.compile(r"greedy init: (\d+) layers")
 
 # ------------------------------------------------------------------ palette (from the mock-ups)
 C_WHITE = QColor("#ffffff")
@@ -157,6 +163,10 @@ STRINGS = {
         "not_square": "Not square {w}x{h} - it will be padded to a square with transparent margins",
         "no_alpha": "No transparent background - the background will be painted with layers too",
         "no_cuda": "NVIDIA graphics card (CUDA) not found - generation will be very slow",
+        "presets_cpu": ["For CPU"],
+        "tip_preset_cpu": "No suitable NVIDIA graphics card found - only the light CPU preset is available:\nfaster on the processor, a somewhat simpler result.",
+        "cpu_mode": "No suitable NVIDIA graphics card found - the light CPU preset is on: faster, but a somewhat simpler result",
+        "cpu_too_many": "Too many layers for CPU generation: estimated time is ~{t}!",
         "load_fail": "Can't open the picture: {err}",
         "driver_old": "The NVIDIA driver is too old for this program - update it (nvidia.com/drivers or the NVIDIA App), "
                       "otherwise generation runs on the processor and is very slow",
@@ -235,6 +245,10 @@ STRINGS = {
         "not_square": "Не квадрат {w}x{h} - будет дополнен до квадрата прозрачными полями",
         "no_alpha": "Нет прозрачного фона - фон тоже будет нарисован слоями",
         "no_cuda": "Видеокарта NVIDIA (CUDA) не найдена - генерация будет очень медленной",
+        "presets_cpu": ["Для процессора"],
+        "tip_preset_cpu": "Подходящая видеокарта NVIDIA не найдена - доступен только облегчённый режим для процессора:\nбыстрее, но результат немного проще.",
+        "cpu_mode": "Подходящая видеокарта NVIDIA не найдена - включён облегчённый режим для процессора: быстрее, но результат немного проще",
+        "cpu_too_many": "Слишком много слоёв для генерации на процессоре: примерно {t}!",
         "load_fail": "Не удалось открыть картинку: {err}",
         "driver_old": "Драйвер NVIDIA слишком старый для программы - обновите его (nvidia.ru/drivers или NVIDIA App), "
                       "иначе генерация пойдет на процессоре и будет очень медленной",
@@ -1805,6 +1819,11 @@ class MainWindow(QWidget):
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start(200)
+        self.cpu_mode, self._cpu_warned = False, None
+        self._cpu_timer = QTimer(self)
+        self._cpu_timer.setSingleShot(True)
+        self._cpu_timer.timeout.connect(self._cpu_warn_check)
+        threading.Thread(target=self._probe_device, daemon=True).start()
         self.taskbar = TaskbarProgress()
         self._tb_hold = False
         QApplication.instance().installEventFilter(self)
@@ -2174,6 +2193,47 @@ class MainWindow(QWidget):
         if not self.running() and self.bar.state == "done":
             self.bar.set_state("ready")
         self.bar.update()
+        if self.cpu_mode:
+            self._cpu_timer.start(700)   # warn once the player stops changing the layer count
+
+    # ---------------------------------------------------------------- no usable graphics card
+    def _probe_device(self):
+        """Background: ask the generator whether the graphics card really works (a couple of seconds)."""
+        if "--cpu" in sys.argv:   # testing the CPU mode on a PC with a graphics card
+            self.q.put(("probe", "cpu"))
+            return
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            out = subprocess.run([sys.executable, str(GEN), "--probe"], capture_output=True, text=True, timeout=120,
+                                 cwd=str(HERE), creationflags=flags).stdout
+            dev = next((ln.split()[1] for ln in out.splitlines() if ln.startswith("probe ")), None)
+        except Exception:
+            dev = None
+        if dev == "cpu":    # unknown (probe failed) -> keep the normal presets; the generator caps them on the CPU anyway
+            self.q.put(("probe", "cpu"))
+
+    def _apply_cpu_mode(self):
+        self.cpu_mode = True
+        self.cb_preset.items = lambda: self.t("presets_cpu")
+        self.cb_preset.idx = 0
+        self.cb_preset.setEnabled(False)
+        self.sp_masks.sb.setValue(PRESET_MASKS[1])
+        self.tips = [(w, "tip_preset_cpu" if k == "tip_preset" else k) for w, k in self.tips]
+        self._apply_tips()
+        self.relayout()
+        self._log("warn", self.t("cpu_mode"))
+        self.settings_changed()
+
+    def _cpu_warn_check(self):
+        """CPU mode: a red line in the log as soon as the layer count would take more than 15 minutes."""
+        est = self.estimate()
+        if est <= CPU_MAX_SECONDS:
+            self._cpu_warned = None
+            return
+        key = (self.sp_layers.value(), self.cb_method.idx, self.ck_analyze.checked)
+        if key != self._cpu_warned:
+            self._cpu_warned = key
+            self._log("error", self.t("cpu_too_many", t=fmt_time(est)))
 
     def set_flat(self, on=None, merge=None):
         if self.running():
@@ -2237,7 +2297,7 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- time estimate
     def _timing_key(self):
-        return f"{self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
+        return f"{'cpu' if self.cpu_mode else self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
 
     def estimate(self, key=None, n=None, analyze=None):
         """Seconds for the current settings: per-900-layer timings scaled by the layer count."""
@@ -2374,7 +2434,7 @@ class MainWindow(QWidget):
             cmd += ["--max-line-share", str(max(0.0, min(1.0, self.sp_lines.value() / 100)))]
             if self.ck_no_lines.checked:
                 cmd += ["--no-lines-in-zones"]
-        cmd += PRESET_ARGS[self.cb_preset.idx] + ["--masks", str(max(0, self.sp_masks.value()))]
+        cmd += (CPU_ARGS if self.cpu_mode else PRESET_ARGS[self.cb_preset.idx]) + ["--masks", str(max(0, self.sp_masks.value()))]
         if self.flat_on:
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
@@ -2423,6 +2483,8 @@ class MainWindow(QWidget):
                 kind, val = self.q.get_nowait()
                 if kind == "line":
                     self._on_line(val)
+                elif kind == "probe":
+                    self._apply_cpu_mode()
                 else:
                     self._on_done(val)
         except queue.Empty:
@@ -2457,10 +2519,19 @@ class MainWindow(QWidget):
             self._traceback = True
         level = "error" if (self._traceback or re.search(r"\b(Error|Exception)\b|error:", line)) else "info"
         self._log(level, line)
+        m = RX_GREEDY_INIT.search(line)
+        if m:   # greedy runs in passes (layers under the masks, then the rest): count them as one phase
+            self._g_total, self._g_off, self._g_last = int(m.group(1)), 0, None
         for rx, a, span, key in PHASES:
             m = rx.search(line)
             if m:
-                self.bar.progress = a + span * int(m.group(1)) / max(int(m.group(2)), 1)
+                done, total = int(m.group(1)), max(int(m.group(2)), 1)
+                if key == "st_greedy" and getattr(self, "_g_total", 0):
+                    if self._g_last is not None and total != self._g_last:
+                        self._g_off += self._g_last
+                    self._g_last = total
+                    done, total = self._g_off + done, max(self._g_total, self._g_off + total)
+                self.bar.progress = a + span * done / total
                 self.phase_key = key
         if "pruned" in line:
             self.bar.progress = 0.72
@@ -2475,7 +2546,7 @@ class MainWindow(QWidget):
             self._log("warn", self.t("vram_heavy"))
         if line.startswith("video memory is free again"):
             self._log("info", self.t("vram_ok"))
-        if line.startswith("device cpu") and not self._gpu_unsupported:
+        if line.startswith("device cpu") and not self._gpu_unsupported and not self.cpu_mode:
             self._log("warn", self.t("no_cuda"))
 
     def _publish_main_result(self):
