@@ -1398,8 +1398,10 @@ class SourceView(ImageView):
         elif pr[0] == "move":
             cx, cy = self.to_canvas(pos)
             x0, y0, x1, y1 = pr[2]
-            dx = min(max(cx - pr[1][0], -x0), CANVAS - x1)
-            dy = min(max(cy - pr[1][1], -y0), CANVAS - y1)
+            # a zone may stick out of the picture (to circle something at the edge generously); its centre stays inside
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            dx = min(max(cx - pr[1][0], -mx), CANVAS - mx)
+            dy = min(max(cy - pr[1][1], -my), CANVAS - my)
             self.main.zones[pr[3]]["r"] = [int(round(x0 + dx)), int(round(y0 + dy)), int(round(x1 + dx)), int(round(y1 + dy))]
             self.update()
         elif pr[0] == "draw":
@@ -1420,8 +1422,10 @@ class SourceView(ImageView):
             r, self.draw_rect = self.draw_rect, None
             if r is not None and r.width() >= 6 and r.height() >= 6:
                 a, b = self.to_canvas(r.topLeft()), self.to_canvas(r.bottomRight())
-                cl = lambda v: max(0, min(CANVAS, int(round(v))))
-                self.main.add_zone([cl(a[0]), cl(a[1]), cl(b[0]), cl(b[1])])
+                cl = lambda v: max(-CANVAS // 2, min(CANVAS * 3 // 2, int(round(v))))   # may stick out of the picture
+                z = [cl(a[0]), cl(a[1]), cl(b[0]), cl(b[1])]
+                if z[0] < CANVAS and z[2] > 0 and z[1] < CANVAS and z[3] > 0:      # but must touch it
+                    self.main.add_zone(z)
             self.update()
         self._cursor(pos)
 
@@ -2441,7 +2445,8 @@ class MainWindow(QWidget):
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
             flag = "--face" if z["kind"] == "hi" else "--low"
-            cmd += [flag, ("ellipse:" if z["shape"] == "ellipse" else "") + ",".join(map(str, z["r"])) + f"@{z['st'] / 100:g}"]
+            # "--face=..." form: a zone sticking out of the picture starts with a minus, argparse would take it for an option
+            cmd += [flag + "=" + ("ellipse:" if z["shape"] == "ellipse" else "") + ",".join(map(str, z["r"])) + f"@{z['st'] / 100:g}"]
         cmd += ["--stack-dump", str(run_dir / "stack_dump.txt")]
         levels = [int(n * f) // 10 * 10 for f in (5 / 6, 2 / 3, 1 / 2, 1 / 3)] if self.ck_analyze.checked else []
         cmd += ["--analyze", ",".join(map(str, levels))]

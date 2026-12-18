@@ -956,7 +956,10 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
         levels[f] = (r, F.interpolate(target_t[None], (r, r), mode="area")[0],
                      F.interpolate(wmap_t[None, None], (r, r), mode="area")[0, 0])
     crops = []
-    for (x0, y0, x1, y1) in zone_crops(faces):
+    for box in zone_crops(faces):
+        x0, y0, x1, y1 = (min(max(v, 0.0), float(canvas_px)) for v in box)   # zones may stick out of the picture
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            continue
         s = canvas_px / target_t.shape[-1]
         X0, Y0, X1, Y1 = (int(v / s) for v in (x0, y0, x1, y1))
         h = face_res; w = max(8, int(round(face_res * (x1 - x0) / (y1 - y0))))
@@ -1103,7 +1106,7 @@ def score(img, target, wmap, alpha, faces, canvas_px):
     if faces:
         m = np.zeros(alpha.shape, bool)
         for (x0, y0, x1, y1) in faces:
-            m[int(y0 * s):int(y1 * s), int(x0 * s):int(x1 * s)] = True
+            m[max(0, int(y0 * s)):max(0, int(y1 * s)), max(0, int(x0 * s)):max(0, int(x1 * s))] = True
         r["face"] = ps(img, target, m)
     return r
 
