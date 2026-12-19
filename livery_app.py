@@ -1826,6 +1826,7 @@ class MainWindow(QWidget):
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start(200)
         self.cpu_mode, self._cpu_warned = False, None
+        self._restore_ui()
         self._cpu_timer = QTimer(self)
         self._cpu_timer.setSingleShot(True)
         self._cpu_timer.timeout.connect(self._cpu_warn_check)
@@ -2201,6 +2202,44 @@ class MainWindow(QWidget):
         self.bar.update()
         if self.cpu_mode:
             self._cpu_timer.start(700)   # warn once the player stops changing the layer count
+        self._save_ui()
+
+    # ---------------------------------------------------------------- settings row between sessions
+    def _save_ui(self):
+        if not hasattr(self, "cpu_mode") or getattr(self, "_restoring", False):   # building / restoring the window
+            return
+        ui = self.settings.get("ui", {})
+        if not self.cpu_mode:               # the CPU mode shows its own one-item list: keep the real choice
+            ui["preset"] = self.cb_preset.idx
+        ui.update(method=self.cb_method.idx, layers=self.sp_layers.value(), analyze=self.ck_analyze.checked,
+                  masks=self.sp_masks.value(), lines=self.sp_lines.value(), no_lines=self.ck_no_lines.checked)
+        self.settings["ui"] = ui
+        save_settings(self.settings)
+
+    def _restore_ui(self):
+        """Preset, method, layers, analysis, masks and line settings as they were when the window was last used."""
+        ui = dict(self.settings.get("ui") or {})
+        if not ui:
+            return
+        self._restoring = True
+        try:
+            if 0 <= ui.get("preset", -1) < len(PRESET_ARGS):
+                self.cb_preset.idx = ui["preset"]
+            if 0 <= ui.get("method", -1) < len(SHAPE_ARGS):
+                self.cb_method.idx = ui["method"]
+            for sp, k in ((self.sp_layers, "layers"), (self.sp_masks, "masks"), (self.sp_lines, "lines")):
+                if isinstance(ui.get(k), int):
+                    sp.sb.setValue(ui[k])
+            for ck, k in ((self.ck_analyze, "analyze"), (self.ck_no_lines, "no_lines")):
+                if isinstance(ui.get(k), bool):
+                    ck.checked = ui[k]
+                    ck.update()
+        except Exception:
+            pass
+        finally:
+            self._restoring = False
+        self.cb_preset.update(); self.cb_method.update()
+        self._lines_state()
 
     # ---------------------------------------------------------------- no usable graphics card
     def _probe_device(self):
