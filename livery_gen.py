@@ -31,6 +31,7 @@ FLAT = {"pal": None, "onehot": None}   # flat-colour mode: palette [K,3] (torch)
                                       # onehot [K,H,W] = where each palette colour is in the (snapped) picture
 FLAT_MIN_SHARE = 0.25   # a layer may only take a colour that fills at least this share of the area under it
 GREEDY_CHUNK_PX = 256 * 256 * 512   # greedy scores candidates in portions of this many coverage pixels (VRAM cap)
+RENDER_TILE_BUDGET = 1 << 24        # render_tiled: at most this many layer-pixels per step (tiles x layers x tile px)
 # the CPU preset (also forced when there is no usable GPU): ~3x faster than Balanced on the CPU, a bit simpler result
 CPU_LIGHT = {"iters": 600, "res": 384, "greedy_batch": 256, "greedy_rounds": 1, "overshoot": 1.2}
 
@@ -560,6 +561,9 @@ def render_tiled(shapes: Shapes, bg, box, size, soft=0.5, tile=TILE, kc=48):
         key = torch.sort(torch.where(ov, ar[None], n + ar[None]), 1).values[:, :max(K, 1)]
         valid = key < n
         idx = torch.where(valid, key, torch.zeros_like(key))
+    # big renders (full-size previews: ~1900 tiles) take fewer layers per step: same result, bounded video memory
+    # (48 layers x every tile of a 1400 px canvas held ~5 GB and left ~11-14 GB reserved after the analysis)
+    kc = max(4, min(kc, RENDER_TILE_BUDGET // (T * tile * tile)))
     transparent = bg is None
     canvas = torch.zeros(T, 3, tile, tile, device=DEV) if transparent else \
         torch.as_tensor(bg, dtype=torch.float32, device=DEV)[None, :, None, None].expand(T, 3, tile, tile)
