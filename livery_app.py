@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFi
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
 
 APP = "DRO2 Livery Painter"
-VERSION = "1.0.3"         # shown next to the logo; the installer and the release build take it from here
+VERSION = "1.0.4"         # shown next to the logo; the installer and the release build take it from here
 HERE = Path(__file__).resolve().parent
 ICONS = HERE / "assets" / "icons"
 FONTS = HERE / "assets" / "fonts"

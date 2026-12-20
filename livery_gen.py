@@ -318,6 +318,16 @@ def _arc_params(path):
 LINE_T = 8 / 256           # half thickness in texture units (v)
 LINE_L = 1 - LINE_T        # half length of the straight part (u)
 LINE_MAX_VALUE = 0.4       # lines are ink: their brightest channel may not exceed this (any dark hue is fine)
+# a line must stay a line: stroke thickness (2*ry*LINE_T) <= LINE_MAX_RATIO x its length (2*rx) and <= LINE_MAX_THICK px.
+# Without it a Lineart stroke was blown up into a thick bar across its own length (a "rectangle" made of a line) and its
+# invisible texture square grew to thousands of px - past the game's 4 m sticker limit.
+LINE_MAX_RATIO = 0.33
+LINE_MAX_THICK = 24.0
+
+
+def line_ry_cap(rx):
+    """Largest allowed ry (texture-square half size across the stroke) for line layers with half length rx."""
+    return torch.clamp(LINE_MAX_RATIO * 2 * rx, max=LINE_MAX_THICK) / (2 * LINE_T)
 
 
 def darken_lines(col, is_line, vmax=None):
@@ -719,7 +729,7 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
             thick = torch.exp(torch.empty(batch, device=DEV).uniform_(math.log(1.5), math.log(14.0), generator=g))
             length = torch.exp(torch.empty(batch, device=DEV).uniform_(math.log(10.0), math.log(300.0), generator=g))
             rxc = torch.where(isl, length / 2, rxc)
-            ryc = torch.where(isl, thick / (2 * LINE_T), ryc)
+            ryc = torch.where(isl, torch.minimum(thick / (2 * LINE_T), line_ry_cap(length / 2)), ryc)
             if outline is not None:   # most line candidates start on a detected ink line, aligned with it
                 ow, oth = outline
                 on = isl & (torch.rand(batch, device=DEV, generator=g) < 0.75)
@@ -741,6 +751,8 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
                  P[4][rep] + torch.randn(rep.shape[0], device=DEV, generator=g) * 0.3 * sc,
                  P[5][rep]]
             Q[2], Q[3] = Q[2].clamp(min=0.8), Q[3].clamp(min=0.8)
+            if line_k is not None:   # mutations must not turn a line into a bar
+                Q[3] = torch.where(is_line(Q[5]), torch.minimum(Q[3], line_ry_cap(Q[2])), Q[3])
             g2, c2, o2 = evaluate(Q)
             P = [torch.cat([a_, b_]) for a_, b_ in zip(P, Q)]
             gain, col, o = torch.cat([gain, g2]), torch.cat([col, c2]), torch.cat([o, o2])
@@ -986,6 +998,10 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
         opt.step(); sched.step()
         with torch.no_grad():
             shapes.lrx.clamp_(min=math.log(1.0)); shapes.lry.clamp_(min=math.log(1.0))
+            if LINE_K[0] is not None:   # keep lines thin relative to their length (see LINE_MAX_RATIO)
+                il = torch.isin(shapes.kind, LINE_K[0])
+                if bool(il.any()):
+                    shapes.lry.copy_(torch.where(il, torch.minimum(shapes.lry, torch.log(line_ry_cap(shapes.lrx.exp()))), shapes.lry))
             if FLAT["pal"] is None and LINE_K[0] is not None and bool(torch.isin(shapes.kind, LINE_K[0]).any()):   # keep lines dark
                 c = darken_lines(torch.sigmoid(shapes.col), torch.isin(shapes.kind, LINE_K[0])).clamp(0.002, 0.998)
                 shapes.col.copy_(torch.log(c / (1 - c)))
