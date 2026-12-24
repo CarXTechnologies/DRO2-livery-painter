@@ -2783,6 +2783,8 @@ class MainWindow(QWidget):
         self.settings["lang"] = self.lang
         save_settings(self.settings)
         self._apply_tips()
+        if self.bar.state == "done":
+            self.bar.label = self.t("done_in", t=fmt_time(self._done_time))
         self.relayout()
 
     # ---------------------------------------------------------------- time estimate
@@ -3185,6 +3187,7 @@ class MainWindow(QWidget):
         if not self._recovered:      # waiting and repeated steps would spoil the time estimate
             self._record_timing(el)
         self.bar.progress = 1.0
+        self._done_time = el
         self.bar.label = self.t("done_in", t=fmt_time(el))
         self.bar.set_state("done")
         self._tb_finish(TaskbarProgress.NORMAL)
