@@ -1,7 +1,7 @@
 """
-Bridge to engine/LiveryEngine.exe - the fast processor engine (used when there is no usable NVIDIA graphics card).
-Same calls as the PyTorch versions in livery_gen.py: greedy(), place_masks(), joint_opt(), prune(), render_json(). Arrays travel through small
-binary files in a temp folder; the engine is a separate program without any libraries of its own.
+Bridge to engine/LiveryEngine.exe - the engine that does the heavy work on all processor cores: greedy(), place_masks(),
+joint_opt(), prune(), render(). Arrays travel through small binary files in a temp folder; the engine is a separate
+program without any libraries of its own. `g` = the livery_gen module (sticker bank, constants).
 """
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-import torch
-import torch.nn.functional as F
 
 HERE = Path(__file__).resolve().parent
 EXE = next((p for p in (HERE / "LiveryEngine.exe", HERE / "engine" / "bin" / "LiveryEngine.exe") if p.exists()), None)
@@ -67,13 +65,8 @@ def _run(job, arrays, log, live=()):
 
 def _bank(g):
     b = g.BANK
-    n = len(b["paths"])
-    if b["stype"] is None:
-        kinds, ext, arc = [0], [[-1, 1, -1, 1]], [[0] * 5]
-    else:
-        kinds, ext, arc = b["stype"].cpu().numpy(), b["ext"].cpu().numpy(), b["arc"].cpu().numpy()
-    return {"bank_type": np.asarray(kinds, np.int32), "bank_ext": np.asarray(ext, np.float32), "bank_arc": np.asarray(arc, np.float32),
-            "bank_line": np.array([p in g.LINE_PATHS for p in b["paths"]][:n], np.int32),
+    return {"bank_type": np.array(b["type"], np.int32), "bank_ext": np.array(b["ext"], np.float32), "bank_arc": np.array(b["arc"], np.float32),
+            "bank_line": np.array([p in g.LINE_PATHS for p in b["paths"]], np.int32),
             "consts": np.array([g.LINE_T, g.TRI_APEX_V, g.TRI_BASE_V, g.ARC_T, g.LINE_MAX_RATIO, g.LINE_MAX_THICK, g.LINE_MAX_VALUE], np.float32)}
 
 
@@ -96,25 +89,16 @@ def _live(g):
     return {"over": p, "over_kind": kind, "over_mask": mask}, (str(g.LIVE["path"]),)
 
 
-def supported(g):
-    """Every shape in use has a formula (sticker textures are left to PyTorch)."""
-    return g.BANK["stype"] is None or not bool((g.BANK["stype"] == 1).any())
-
-
-def _area(x, size):
-    return F.interpolate(torch.as_tensor(np.asarray(x, np.float32))[None, None], size, mode="area")[0, 0].numpy()
-
-
-def greedy(g, target, wmap, bg, n_shapes, canvas_px, res=256, seed=0, log=print, ellipse_share=0.3, per_step=4, lows=(),
-           outline=None, max_lines=None, no_line_zones=(), faces=(), start=None, **_):
+def greedy(g, target, wmap, n_shapes, canvas_px, res=256, seed=0, log=print, ellipse_share=0.3, per_step=4, lows=(),
+           outline=None, max_lines=None, no_line_zones=(), faces=(), start=None):
+    """target: [(the picture over a backdrop [h,w,3], the backdrop colour), ...]; start: what is already painted over each of them."""
     from PIL import Image
-    pairs = target if isinstance(target, list) else [(target, bg)]
     ts = [np.asarray(Image.fromarray((np.clip(t, 0, 1) * 255).astype(np.uint8)).resize((res, res), Image.BILINEAR), np.float32).transpose(2, 0, 1) / 255
-          for t, _ in pairs]
+          for t, _ in target]
     if start is not None:
-        cs = [c.cpu().numpy() for c in start]
+        cs = start
     else:
-        cs = [np.broadcast_to(np.asarray(b, np.float32)[:, None, None], (3, res, res)) for _, b in pairs]
+        cs = [np.broadcast_to(np.asarray(b, np.float32)[:, None, None], (3, res, res)) for _, b in target]
     strong = g.strong_lows(lows)
     k = res / canvas_px
     low = g.effective_masks((res, res), faces, strong, k, False)[1] > 0.5 if strong else np.zeros(0, bool)
@@ -123,19 +107,19 @@ def greedy(g, target, wmap, bg, n_shapes, canvas_px, res=256, seed=0, log=print,
     fams = [[i] for i in range(1, len(g.BANK["paths"])) if i not in lines] + ([lines] if lines else [])
     ol = np.zeros(0, np.float32)
     if outline is not None:         # points on the picture's ink lines + their direction
-        ow, oth = (v.cpu().numpy().ravel() for v in outline)
+        ow, oth = (v.ravel() for v in outline)
         rng = np.random.default_rng(seed)
         idx = np.searchsorted(np.cumsum(ow, dtype=np.float64), rng.random(20000) * float(ow.sum(dtype=np.float64)))
         idx = np.minimum(idx, len(ow) - 1)
         ol = np.stack([idx % canvas_px + 0.5, idx // canvas_px + 0.5, oth[idx]], 1)
     pal, maps = np.zeros(0, np.float32), np.zeros(0, np.float32)
     if g.FLAT["pal"] is not None:
-        pal = g.FLAT["pal"].cpu().numpy()
-        maps = np.stack([_area(m, (res, res)) for m in np.asarray(g.FLAT["onehot"])])
+        pal = g.FLAT["pal"]
+        maps = g.area(g.FLAT["onehot"], (res, res))
     r = _run(0, {**_bank(g), "ints": np.array([res, n_shapes, GREEDY["islands"], GREEDY["tries"], GREEDY["climb"], per_step,
                                                10 ** 9 if max_lines is None else max_lines, seed], np.int32),
                  "floats": np.array([canvas_px, ellipse_share], np.float32), "target": np.stack(ts), "canvas": np.stack(cs),
-                 "weight": _area(wmap, (res, res)), "low": low.astype(np.int32), "noline": noline.astype(np.int32), "outline": ol,
+                 "weight": g.area(wmap, (res, res)), "low": low.astype(np.int32), "noline": noline.astype(np.int32), "outline": ol,
                  "fams": np.array([k_ for f in fams for k_ in f], np.int32),
                  "famstart": np.cumsum([0] + [len(f) for f in fams]).astype(np.int32), "pal": pal, "palmaps": maps}, log)
     r["col"] = r["col"].reshape(-1, 3)
@@ -145,40 +129,38 @@ def greedy(g, target, wmap, bg, n_shapes, canvas_px, res=256, seed=0, log=print,
 
 
 def _pack(s, flat, mask=False):
-    v = [s.cx, s.cy, s.lrx, s.lry, s.th]
-    col = s.values()[5:7] if flat and not mask else (s.col, s.al)
-    return np.concatenate([torch.stack([t.detach() for t in v], 1).numpy(), col[0].detach().numpy(), col[1].detach().numpy()[:, None]], 1)
+    col, al = s.values()[5:7] if flat and not mask else (s.col, s.al)
+    return np.concatenate([np.stack([s.cx, s.cy, s.lrx, s.lry, s.th], 1), col, al[:, None]], 1)
 
 
-def joint_opt(g, shapes, target_t, wmap_t, canvas_px, faces, iters, res, face_res, lr=1.0, log=print, tag="", masks=None, mask_at=None):
+def joint_opt(g, shapes, target, wmap, canvas_px, faces, iters, res, face_res, lr=1.0, log=print, tag="", masks=None, mask_at=None):
+    """Polish all layers (and masks, which sit above the first mask_at layers) together; `shapes` and `masks` are updated.
+    target [4,h,w] = premultiplied colour + alpha, wmap [h,w]."""
     flat = g.FLAT["pal"] is not None
     n, nm = len(shapes), len(masks) if masks is not None else 0
     at = min(mask_at, n) if mask_at is not None and nm else n
-    p, kind = _pack(shapes, flat), shapes.kind.numpy()
+    p, kind = _pack(shapes, flat), shapes.kind
     if nm:
         p = np.concatenate([p[:at], _pack(masks, flat, True), p[at:]])
-        kind = np.concatenate([kind[:at], masks.kind.numpy(), kind[at:]])
+        kind = np.concatenate([kind[:at], masks.kind, kind[at:]])
     job = {}
 
     def view(box, size, t, w, share):
         k = len(job) // 3
         job[f"view{k}"] = np.array([*size, *box, share], np.float32)
-        job[f"target{k}"] = F.interpolate(t[None], size, mode="area")[0].numpy()
-        job[f"weight{k}"] = F.interpolate(w[None, None], size, mode="area")[0, 0].numpy()
-    view((0, 0, canvas_px, canvas_px), (res, res), target_t, wmap_t, 1.0)
-    for box, size, (X0, Y0, X1, Y1) in g.crop_views(faces, canvas_px, target_t.shape[-1], face_res):
-        view(box, size, target_t[:, Y0:Y1, X0:X1], wmap_t[Y0:Y1, X0:X1], 0.5)
+        job[f"target{k}"] = g.area(t, size)
+        job[f"weight{k}"] = g.area(w, size)
+    view((0, 0, canvas_px, canvas_px), (res, res), target, wmap, 1.0)
+    for box, size, (X0, Y0, X1, Y1) in g.crop_views(faces, canvas_px, target.shape[-1], face_res):
+        view(box, size, target[:, Y0:Y1, X0:X1], wmap[Y0:Y1, X0:X1], 0.5)
     extra, live = _live(g)
     r = _run(1, {**_bank(g), **job, **extra, "ints": np.array([n, nm, at, iters, flat, not tag.startswith(("#1", "#2")), ord(tag[-1]) if tag else 48], np.int32),
                  "floats": np.array([canvas_px, lr, g.A_MIN, g.A_MAX], np.float32), "params": p, "kind": kind}, log, live)["params"].reshape(-1, 9)
     parts = [(shapes, np.concatenate([r[:at], r[at + nm:]]), not flat)] + ([(masks, r[at:at + nm], False)] if nm else [])
-    with torch.no_grad():
-        for s, v, colours in parts:
-            for i, t in enumerate((s.cx, s.cy, s.lrx, s.lry, s.th)):
-                t.copy_(torch.as_tensor(v[:, i]))
-            if colours:
-                s.col.copy_(torch.as_tensor(v[:, 5:8]))
-                s.al.copy_(torch.as_tensor(v[:, 8]))
+    for s, v, colours in parts:
+        s.cx, s.cy, s.lrx, s.lry, s.th = (v[:, i].copy() for i in range(5))
+        if colours:
+            s.col, s.al = v[:, 5:8].copy(), v[:, 8].copy()
     return shapes
 
 
@@ -203,11 +185,23 @@ def place_masks(g, good, bad, canvas_px, n_masks, seed, min_gain, min_size):
     return {k: r[k] for k in ("cx", "cy", "rx", "ry", "th", "kind")}, 1 - float(r["good"].sum()) / max(total, 1e-9)
 
 
-def render_json(g, shapes_json, box, size, soft):
-    """The whole stack (layers and masks, bottom -> top) in the window box=(x0, y0, x1, y1), size=(h, w)."""
+def _render(g, p, kind, mask, box, size, soft):
     h, w = size
-    p, kind, mask = _stack(g, shapes_json)
     r = _run(4, {**_bank(g), "ints": np.array([h, w, len(p)], np.int32),
                  "floats": np.array([box[0], box[1], (box[2] - box[0]) / w, (box[3] - box[1]) / h, soft], np.float32),
                  "params": p, "kind": kind, "mask": mask}, print)
-    return torch.as_tensor(r["rgb"].reshape(3, h, w)), torch.as_tensor(r["tr"].reshape(h, w))
+    return r["rgb"].reshape(3, h, w), r["tr"].reshape(h, w)
+
+
+def render(g, stacks, box, size, soft, solid=False):
+    """stacks: [(Shapes, are they masks), ...] bottom -> top, in the window box=(x0, y0, x1, y1), size=(h, w).
+    -> premultiplied colour [3,h,w], transmittance [h,w] (1 = untouched). solid: ignore the layers' transparency."""
+    p = [np.stack(s.values()[:5], 1) for s, _ in stacks]
+    a = [np.ones(len(s)) if m or solid else s.values()[6] for s, m in stacks]
+    p = np.concatenate([np.concatenate([v, s.values()[5], b[:, None]], 1) for v, b, (s, _) in zip(p, a, stacks)])
+    return _render(g, p, np.concatenate([s.kind for s, _ in stacks]), np.concatenate([np.full(len(s), int(m), np.int32) for s, m in stacks]), box, size, soft)
+
+
+def render_json(g, shapes_json, box, size, soft):
+    """The same for finished layers and masks in the game format."""
+    return _render(g, *_stack(g, shapes_json), box, size, soft)

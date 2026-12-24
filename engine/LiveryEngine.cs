@@ -1,6 +1,6 @@
-// Fast processor engine of DRO2 Livery Painter: used by livery_gen.py when there is no usable NVIDIA graphics card.
+// Fast processor engine of DRO2 Livery Painter: does the heavy steps of livery_gen.py.
 // Does the heavy steps - placing layers (greedy) and masks, polishing all layers together (joint), pruning (prune) and
-// drawing the result (render) - on all processor cores. Same formulas as the PyTorch code in livery_gen.py, but only the pixels a layer really
+// drawing the result (render) - on all processor cores. Only the pixels a layer really
 // touches are visited and the gradients are written out by hand.
 //
 // Build (compiler is part of every Windows): installer/build.py engine
@@ -149,6 +149,8 @@ static class Sdf
         }
     }
 
+    /// The same distance and its exact derivatives. The normaliser n depends on the shape too: without its share every curved
+    /// shape is pulled in a little on every step and thousands of steps turn ellipses and lines into needles.
     public static float Full(Bank b, ref Geo g, float x, float y, out Grad o)
     {
         o = new Grad();
@@ -157,9 +159,11 @@ static class Sdf
             case Bank.Ellipse:
             {
                 float a = x / g.Rx, c = y / g.Ry, a2 = a / g.Rx, c2 = c / g.Ry;
-                float n = 2 * (float)Math.Sqrt(a2 * a2 + c2 * c2 + 1e-12f) + 1e-6f, k = 2 / n;
-                o.X = -k * a2; o.Y = -k * c2; o.Rx = k * a2 * a; o.Ry = k * c2 * c;
-                return (1 - a * a - c * c) / n;
+                float s = (float)Math.Sqrt(a2 * a2 + c2 * c2 + 1e-12f), n = 2 * s + 1e-6f, k = 2 / n;
+                float dist = (1 - a * a - c * c) / n, e = dist / s;
+                o.X = -k * a2 * (1 + e / (g.Rx * g.Rx)); o.Y = -k * c2 * (1 + e / (g.Ry * g.Ry));
+                o.Rx = k * a2 * (a + 2 * e * a2 / g.Rx); o.Ry = k * c2 * (c + 2 * e * c2 / g.Ry);
+                return dist;
             }
             case Bank.Rect:
             {
@@ -182,8 +186,12 @@ static class Sdf
                 float ax = Math.Abs(x), uu = Math.Max(ax / g.Rx - b.LineL, 0) / b.LineT, vv = y / g.Ry / b.LineT;
                 float r = (float)Math.Sqrt(uu * uu + vv * vv + 1e-12f), a = b.LineT * g.Rx, c = b.LineT * g.Ry;
                 float gu = uu / r / a, gv = vv / r / c, n = (float)Math.Sqrt(gu * gu + gv * gv + 1e-12f) + 1e-6f;
-                o.X = (x > 0 ? -gu : gu) / n; o.Y = -gv / n; o.Rx = gu * ax / g.Rx / n; o.Ry = gv * y / g.Ry / n;
-                return (1 - r) / n;
+                float dist = (1 - r) / n, eu = uu / r, ev = vv / r, q = dist / (r * n);
+                float du = -(eu + q * (gu * ev * ev / a - gv * eu * ev / c)) / n;      // by uu and vv
+                float dv = -(ev + q * (gv * eu * eu / c - gu * eu * ev / a)) / n;
+                if (uu > 0) { o.X = (x > 0 ? du : -du) / a; o.Rx = -du * ax / g.Rx / a; }
+                o.Y = dv / c; o.Rx += dist * gu * gu / (g.Rx * n * n); o.Ry = -dv * y / g.Ry / c + dist * gv * gv / (g.Ry * n * n);
+                return dist;
             }
             default:     // arc stroke with round caps
             {
@@ -191,11 +199,11 @@ static class Sdf
                 float uc = b.Arcs[k], vc = b.Arcs[k + 1], R = b.Arcs[k + 2], pa = b.Arcs[k + 3], pb = b.Arcs[k + 4];
                 float u = x / g.Rx, v = y / g.Ry, du = u - uc, dv = v - vc;
                 double phi = Math.Atan2(dv, du);
-                float eu, ev, sg = 1, s;
+                float eu, ev, sg = 1, s, len;
                 if (phi >= pa && phi <= pb)
                 {
                     float r = (float)Math.Sqrt(du * du + dv * dv + 1e-12f);
-                    sg = r > R ? 1 : -1; s = b.ArcT - Math.Abs(r - R); eu = du / r; ev = dv / r;
+                    sg = r > R ? 1 : -1; s = b.ArcT - Math.Abs(r - R); eu = du / r; ev = dv / r; len = r;
                 }
                 else
                 {
@@ -203,11 +211,15 @@ static class Sdf
                     float e2 = u - (uc + R * (float)Math.Cos(pb)), f2 = v - (vc + R * (float)Math.Sin(pb));
                     if (e2 * e2 + f2 * f2 < e1 * e1 + f1 * f1) { e1 = e2; f1 = f2; }
                     float el = (float)Math.Sqrt(e1 * e1 + f1 * f1 + 1e-12f);
-                    s = b.ArcT - el; eu = e1 / el; ev = f1 / el;
+                    s = b.ArcT - el; eu = e1 / el; ev = f1 / el; len = el;
                 }
                 float gu = eu / g.Rx, gv = ev / g.Ry, n = (float)Math.Sqrt(gu * gu + gv * gv) + 1e-9f;
-                o.X = -sg * gu / n; o.Y = -sg * gv / n; o.Rx = sg * gu * u / n; o.Ry = sg * gv * v / n;
-                return s / n;
+                float dist = s / n, q = dist / (len * n);
+                float pu = -(sg * eu + q * (gu * ev * ev / g.Rx - gv * eu * ev / g.Ry)) / n;      // by u and v
+                float pv = -(sg * ev + q * (gv * eu * eu / g.Ry - gu * eu * ev / g.Rx)) / n;
+                o.X = pu / g.Rx; o.Y = pv / g.Ry;
+                o.Rx = -pu * u / g.Rx + dist * gu * gu / (g.Rx * n * n); o.Ry = -pv * v / g.Ry + dist * gv * gv / (g.Ry * n * n);
+                return dist;
             }
         }
     }

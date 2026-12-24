@@ -1,6 +1,6 @@
-**EN** Download `DRO2LiveryPainter-Setup-{VERSION}.exe` below and run it. The installer checks your graphics card and downloads the libraries it needs (about 2 GB, internet required). Details: [README](https://github.com/CarXTechnologies/DRO2-livery-painter#readme).
+**EN** Download `DRO2LiveryPainter-Setup-{VERSION}.exe` below and run it. No internet connection and no graphics card needed. Already installed? Just run it over the old version - the settings are kept. Details: [README](https://github.com/CarXTechnologies/DRO2-livery-painter#readme).
 
-**RU** Скачайте `DRO2LiveryPainter-Setup-{VERSION}.exe` ниже и запустите. Установщик проверит видеокарту и сам скачает нужные библиотеки (около 2 ГБ, нужен интернет). Подробности - в [README](https://github.com/CarXTechnologies/DRO2-livery-painter#readme).
+**RU** Скачайте `DRO2LiveryPainter-Setup-{VERSION}.exe` ниже и запустите. Интернет и видеокарта не нужны. Уже установлено? Просто запустите поверх старой версии - настройки сохранятся. Подробности - в [README](https://github.com/CarXTechnologies/DRO2-livery-painter#readme).
 
 <!-- unsigned -->
 > **EN** If Windows shows a warning - "More info" → "Run anyway".

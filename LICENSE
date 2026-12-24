@@ -28,5 +28,5 @@ Not covered by this license
   They are included to identify this official tool; the license above does not grant
   any right to use them.
 * Fonts in assets/fonts are licensed under the SIL Open Font License 1.1 (license texts next to them).
-* The libraries downloaded by the installer (Python, PyTorch, PySide6 / Qt, NumPy, Pillow
+* The libraries packed into the installer (Python, PySide6 / Qt, NumPy, Pillow
   and their dependencies) come with their own licenses.

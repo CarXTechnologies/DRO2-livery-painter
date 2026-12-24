@@ -15,20 +15,17 @@ for the livery editor in **CarX Drift Racing Online 2**. Add the generated .json
 
 - Windows 10 or 11 (64-bit).
 - Any modern processor: 900 layers take from half a minute to a few minutes. A graphics card is not needed.
-- Optional, for generation on the GPU: an **NVIDIA** card - preferably RTX 20xx / GTX 16xx or newer, 4 GB of video memory,
-  driver 580 or newer. Older cards (GTX 9xx / 10xx) work too.
-- About 5 GB of disk space and an internet connection during installation.
+- About 150 MB of disk space.
 
 ### Installation
 
 1. Open [Releases](https://github.com/CarXTechnologies/DRO2-livery-painter/releases/latest) and download
    `DRO2LiveryPainter-Setup-<version>.exe`.
 2. Run it. If Windows shows a warning - "More info" → "Run anyway". It can take some time for a signature to become 'trusted'.
-3. Choose the language. The installer checks your graphics card and driver and tells you if anything is wrong.
-4. Press "Install". The installer downloads the libraries for your graphics card (about 2 GB) - it takes a few
-   minutes. No administrator rights needed.
+3. Choose the language and press "Install". It takes a few seconds, no internet and no administrator rights needed.
 
-To update, run the new installer over the old version; if the libraries did not change, nothing is downloaded.
+To update, run the new installer over the old version: the settings are kept. Updating from 1.0.4 or older frees 3-5 GB:
+the graphics card libraries are no longer needed.
 To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
 
 ### Preparing the picture
@@ -41,7 +38,6 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
 1. Drop a picture onto the window or click the "SOURCE" panel.
 2. Choose the **preset** (Fast / Balanced / Quality), the **shapes** to paint with and the number of
    **layers** (usually 900; the game allows 3000 layers per car). Balanced is recommended.
-   **Generation method**: CPU (default) is fast and leaves the video memory to the game, GPU uses an NVIDIA graphics card.
 3. For the best quality, mark **zones** with the tools left of the source:
    - quality zone - faces and important small details get more layers;
    - low-detail zone (dotted) - areas that need no detail - smoke, background segments, etc.
@@ -57,8 +53,8 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
    For pictures with flat fills (logos, mascots, cel-shading) turn on **"FLAT COLORS"** at the bottom of the source:
    every layer takes exactly one of the picture's colors, no in-between shades or halos. The slider merges similar
    shades, and the source shows right away how the picture will be simplified.
-4. Press **"GENERATE"**. The button shows the time estimate (on an RTX 5070 Ti from 2 to 12 minutes depending on
-   the preset). It is not recommended to launch games alongside, generation time will increase drastically.
+4. Press **"GENERATE"**. The button shows the time estimate, it learns from your previous runs. The unfinished picture
+   is shown while it is being painted. A game running alongside makes the generation slower.
 5. The result is saved next to the picture (`name.gen900.json`). The table on the right shows variants with fewer
    layers - simple pictures often need only 450-600, then two of them fit on one car.
 6. Press **"COPY TO GENERATED_STICKERS"** - the variant goes to the folder the game reads.
@@ -68,18 +64,16 @@ Almost every control has a tooltip - hover over it. Language (RU / EN) is in the
 
 ### Troubleshooting
 
-- **"The NVIDIA driver is too old"** - update it: [nvidia.com/drivers](https://www.nvidia.com/drivers/) or the NVIDIA App.
-- **"Not enough video memory"** - close the game and other heavy programs, or stop generation and choose the "Fast" preset to start over.
-- **Generation is very slow** - switch the generation method to CPU: on the GPU the game may be occupying the video memory (the window warns about it).
+- **"The generator's engine doesn't start"** - an antivirus is probably blocking `LiveryEngine.exe`: add the program folder to
+  the antivirus exceptions and try again.
+- **Generation is slow** - close the game and other heavy programs, choose fewer layers or a faster preset.
 - **Unexpected error** - details are saved to `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Send this file to the developers via [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
   Issues are public: the log may contain your Windows user name and folder paths - replace them before posting.
-- **Installation failed** - the installation log is in the program folder: `install_log.txt`.
 
 ### Privacy
 
-The program sends nothing to the internet. The installer downloads only the libraries from pypi.org and
-pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/wheels.lock)).
+The program and its installer don't use the internet.
 
 ---
 
@@ -92,10 +86,8 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 ### Что нужно
 
 - Windows 10 или 11 (64-бит).
-- Любой современный процессор: 900 слоев занимают от полуминуты до нескольких минут. Видеокарта не обязательна.
-- По желанию, для генерации на ГПУ: видеокарта **NVIDIA** - желательно RTX 20xx / GTX 16xx или новее, от 4 ГБ видеопамяти,
-  драйвер 580 или новее. Старые карты (GTX 9xx / 10xx) тоже работают.
-- Около 5 ГБ места на диске и интернет на время установки.
+- Любой современный процессор: 900 слоев занимают от полуминуты до нескольких минут. Видеокарта не нужна.
+- Около 150 МБ места на диске.
 
 ### Установка
 
@@ -103,11 +95,10 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
    `DRO2LiveryPainter-Setup-<версия>.exe`.
 2. Запустите его. Если Windows предупредит - "Подробнее" → "Выполнить в любом случае". Чтобы подпись программы
    стала "доверенной", может понадобиться время.
-3. Выберите язык. Установщик проверит видеокарту и драйвер и скажет, все ли в порядке.
-4. Нажмите "Установить". Установщик скачает библиотеки для вашей видеокарты (около 2 ГБ) - это займет
-   несколько минут. Права администратора не нужны.
+3. Выберите язык и нажмите "Установить". Это займет несколько секунд, интернет и права администратора не нужны.
 
-Обновление - так же: запустите новый установщик поверх. Если библиотеки не изменились, он ничего не скачивает.
+Обновление - так же: запустите новый установщик поверх, настройки сохранятся. При обновлении с версии 1.0.4 и старше
+освободится 3-5 ГБ: библиотеки для видеокарты больше не нужны.
 Удаление - "Параметры Windows" → "Приложения" → DRO2 Livery Painter.
 
 ### Подготовка картинки
@@ -121,7 +112,6 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 1. Перетащите картинку в окно или щелкните по панели "ИСХОДНИК".
 2. Выберите **пресет** (Быстро / Баланс / Качество), **формы** (какими фигурами рисовать) и число **слоев**
    (обычно 900; лимит игры - 3000 слоев на машину). Рекомендуется пресет "Баланс".
-   **Метод генерации**: ЦП (по умолчанию) работает быстро и оставляет видеопамять игре, ГПУ использует видеокарту NVIDIA.
 3. Для лучшего качества отметьте **зоны** инструментами слева от исходника:
    - зона качества - лица и важные мелкие детали, туда уйдет больше слоев;
    - зона экономии (с точками) - то, что можно не детализировать: дым, участки фона и т. п.;
@@ -138,8 +128,8 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
    Для картинок с плоскими заливками (логотипы, маскоты, cel-shading) включите **"ПЛОСКИЕ ЦВЕТА"** внизу исходника:
    каждый слой возьмет ровно один из цветов картинки, без промежуточных оттенков и ореолов. Ползунок сводит похожие
    оттенки, а исходник сразу показывает, как картинка упростится.
-4. Нажмите **"СГЕНЕРИРОВАТЬ"**. На кнопке видна оценка времени (на RTX 5070 Ti: от 2 до 12 минут в зависимости от
-   пресета). Не рекомендуется запускать игры во время генерации - она станет во много раз дольше.
+4. Нажмите **"СГЕНЕРИРОВАТЬ"**. На кнопке видна оценка времени, она уточняется по вашим прошлым генерациям. Картинка
+   видна уже по ходу работы. Если параллельно запущена игра, генерация идет дольше.
 5. Готовый результат сохраняется рядом с картинкой (`имя.gen900.json`). Таблица справа показывает варианты
    с меньшим числом слоев - простым картинкам часто хватает 450-600, тогда на машину влезут две.
 6. Нажмите **"КОПИРОВАТЬ В GENERATED_STICKERS"** - вариант окажется в папке, откуда его читает игра.
@@ -149,27 +139,23 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 
 ### Если что-то не так
 
-- **"Драйвер NVIDIA слишком старый"** - обновите драйвер: [nvidia.ru/drivers](https://www.nvidia.com/ru-ru/drivers/)
-  или приложение NVIDIA App.
-- **"Не хватило видеопамяти"** - закройте игру и другие тяжелые программы или остановите генерацию и начните
-  заново с пресетом "Быстро".
-- **Генерация очень медленная** - переключите метод генерации на ЦП: на ГПУ видеопамять может быть занята игрой (окно предупредит).
+- **"Движок генератора не запускается"** - скорее всего, антивирус блокирует `LiveryEngine.exe`: добавьте папку программы
+  в исключения антивируса и попробуйте снова.
+- **Генерация идет долго** - закройте игру и другие тяжелые программы, выберите меньше слоев или пресет побыстрее.
 - **Непредвиденная ошибка** - подробности сохраняются в `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Пришлите этот файл разработчикам через [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
   Issues видны всем: в журнале могут быть имя пользователя Windows и пути к папкам - замените их перед отправкой.
-- **Установка не удалась** - журнал установки лежит в папке программы: `install_log.txt`.
 
 ### Приватность
 
-Программа ничего не отправляет в интернет. Установщик скачивает только библиотеки с pypi.org и pytorch.org
-(точные версии и контрольные суммы - в [installer/wheels.lock](installer/wheels.lock)).
+Программа и установщик не пользуются интернетом.
 
 ---
 
 ## For developers
 
-- Run from source: Python 3.14, `pip install numpy pillow PySide6 torch --index-url ...` (see `installer/wheels.lock`
-  for the tested versions), then `DRO2 Livery Painter.bat` or `python livery_app.py`.
+- Run from source: Python 3.14, `pip install numpy pillow PySide6_Essentials` (see `installer/wheels.lock`
+  for the tested versions), `python installer/build.py engine`, then `DRO2 Livery Painter.bat` or `python livery_app.py`.
 - Without the window: `python livery_gen.py picture.png -n 900` (`--help` for all options).
 - Installer: `python installer/build.py build` (needs Inno Setup 6) → `build/out/DRO2LiveryPainter-Setup-<version>.exe`.
   After updating libraries locally: `python installer/build.py lock`.
@@ -179,10 +165,9 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 | Path | What |
 |---|---|
 | `livery_app.py` | the window (Qt / PySide6) |
-| `livery_gen.py` | the generator (PyTorch, GPU) |
-| `livery_optimizer.py` | layer pruning used by the generator |
+| `livery_gen.py` | the generator: prepares the picture, leads the run, saves the result |
 | `flat_palette.py` | flat-colour mode: palette of the picture and snapping to it |
-| `cpu_engine.py`, `engine/` | fast processor engine (C#) and the bridge to it; `python installer/build.py engine` compiles it |
+| `cpu_engine.py`, `engine/` | the engine that does the heavy work (C#) and the bridge to it; `python installer/build.py engine` compiles it |
 | `assets/` | icons and fonts of the window |
 | `data/` | shape textures and their in-game vinyl ids |
 | `installer/` | Setup.exe build: Inno Setup script, pinned libraries, build script |
@@ -197,8 +182,7 @@ provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath F
 - Approvers: [SergeiLeonidov](https://github.com/SergeiLeonidov)
 
 Privacy: this program does not transfer any information to other networked systems unless specifically requested
-by the user. The installer downloads only the libraries listed in [installer/wheels.lock](installer/wheels.lock)
-from pypi.org and pytorch.org.
+by the user. The libraries inside the installer are listed in [installer/wheels.lock](installer/wheels.lock).
 
 ## License
 
