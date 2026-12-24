@@ -67,10 +67,18 @@ PRESET_ARGS = [["--iters", it, "--overshoot", ov] for it, ov in (("800", "1.5"),
 
 
 def engine_timing(preset, lines):
-    """First guess of (generation, analysis) seconds per 900 layers; one run on this PC corrects it."""
+    """First guess of (generation, analysis) seconds for 900 layers without zones; one run on this PC corrects it.
+    Measured at Balanced: i5-8300 (8 threads) ~40 + 16 s, i7-9750 (12) ~35 + 14 s, Ryzen 7 7800X3D (16) 17 + 7 s."""
     k = (0.45, 1.0, 1.6, 2.6)[preset] * (1.3 if lines else 1.0)
     threads = os.cpu_count() or 8
-    return (10 + 480 / threads) * k, 4 + 80 / threads     # measured: 32 fast threads 17 + 7 s, 4 slow cores 130 + 24 s
+    return (14 + 210 / threads) * k, 5 + 90 / threads
+
+
+def run_scale(n, zones):
+    """How much longer than 900 layers without zones (generation, analysis): part of the work doesn't depend on the number of
+    layers, and every quality zone is polished in a close-up of its own (at most 6)."""
+    z = min(zones, 6)
+    return (n + 375) / 1275 * (1 + 0.55 * z), (n + 4000) / 4900 * (1 + 0.4 * z)
 
 
 CPU_MAX_SECONDS = 15 * 60    # above this estimate the log warns that there are too many layers
@@ -2472,6 +2480,7 @@ class MainWindow(QWidget):
             self._flat_timer.start(10)
 
     def select_zone(self, i):
+        self.bar.update()          # the zones change the time estimate on the button
         if self.running():
             i = None
         self.sel = i
@@ -2636,30 +2645,28 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- time estimate
     def _timing_key(self):
-        return f"eng{self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
+        return f"v2:{self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
 
     def _timing(self, key):
         return self.settings.get("timing", {}).get(key) or engine_timing(int(key[3]), key.endswith("|1"))
 
     def estimate(self, key=None, n=None, analyze=None):
-        """Seconds for the current settings: per-900-layer timings scaled by the layer count."""
-        key = key or self._timing_key()
-        gen, ana = self._timing(key)
-        n = n or max(50, self.sp_layers.value())
+        """Seconds for the current settings."""
+        gen, ana = self._timing(key or self._timing_key())
+        k_gen, k_ana = run_scale(n or max(50, self.sp_layers.value()), self._zone_count())
         analyze = self.ck_analyze.checked if analyze is None else analyze
-        return (gen + (ana if analyze else 0)) * n / 900
+        return gen * k_gen + (ana * k_ana if analyze else 0)
+
+    def _zone_count(self):
+        return sum(z["kind"] == "hi" for z in self.zones)
 
     def _record_timing(self, seconds):
-        """Remember how long this kind of run really took on this PC (smoothed), per 900 layers."""
-        key, n, analyze = self._run_key, self._run_n, self._run_analyze
+        """Remember how fast this PC really is with this kind of run (smoothed)."""
+        key = self._run_key
         gen, ana = self._timing(key)
-        per900 = seconds * 900 / n
-        if analyze:
-            share = gen / (gen + ana)
-            gen_new, ana_new = per900 * share, per900 * (1 - share)
-        else:
-            gen_new, ana_new = per900, ana
-        mix = lambda old, new: round(0.5 * old + 0.5 * new)
+        k = seconds / max(self._run_estimate, 1e-3)
+        gen_new, ana_new = gen * k, ana * k if self._run_analyze else ana
+        mix = lambda old, new: round(0.3 * old + 0.7 * new, 1)
         self.settings.setdefault("timing", {})[key] = (mix(gen, gen_new), mix(ana, ana_new))
         save_settings(self.settings)
 
