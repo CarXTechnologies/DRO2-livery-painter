@@ -202,3 +202,97 @@ def snap(straight, palette, chunk=262144, clean=None, alpha=None):
         filt = np.asarray(Image.fromarray(idx.reshape(h, w), "L").filter(ImageFilter.ModeFilter(clean))).reshape(-1)
         idx = np.where(edge, filt, idx)
     return _antialias(flat, idx, palette, h, w, idx != idx0).reshape(h, w, 3)
+
+
+# ------------------------------------------------------------------ background removal by a click
+
+def bg_tol(strength):
+    """Slider 1..100 % -> how far (per channel, 0..255) a pixel may be from the clicked colour."""
+    return 1.27 * float(np.clip(strength, 1, 100))
+
+
+def connected(allowed, y, x):
+    """Pixels of `allowed` [h,w] connected to (y, x) - like a magic wand. Works on horizontal runs, not on pixels."""
+    h, w = allowed.shape
+    if not allowed[y, x]:
+        return np.zeros_like(allowed)
+    first = allowed.copy()
+    first[:, 1:] &= ~allowed[:, :-1]
+    runs = np.cumsum(first.ravel(), dtype=np.int32).reshape(h, w)       # number of the run a pixel belongs to
+    both = allowed[:-1] & allowed[1:]
+    new = both.copy()                                                  # one link per pair of touching runs
+    new[:, 1:] &= ~(both[:, :-1] & ~first[:-1, 1:] & ~first[1:, 1:])
+    a, b = runs[:-1][new], runs[1:][new]
+    hit = np.zeros(int(runs[-1, -1]) + 1, bool)
+    hit[runs[y, x]] = True
+    n = 1
+    while True:
+        hit[b[hit[a]]] = True
+        hit[a[hit[b]]] = True
+        m = int(np.count_nonzero(hit))
+        if m == n:
+            return hit[runs] & allowed
+        n = m
+
+
+def _spread(m, r):
+    """Mask [h,w] grown by r pixels (square)."""
+    m = m.copy()
+    for _ in range(r):
+        g = m.copy()
+        g[1:] |= m[:-1]; g[:-1] |= m[1:]
+        m = g.copy()
+        m[:, 1:] |= g[:, :-1]; m[:, :-1] |= g[:, 1:]
+    return m
+
+
+def background_regions(rgba, seeds):
+    """Masks of the areas connected to the clicked points. rgba uint8 [h,w,4], seeds [(x, y, strength)] with x, y 0..1."""
+    h, w = rgba.shape[:2]
+    rgb = rgba[..., :3].astype(np.int16)
+    out = []
+    for sx, sy, strength in seeds:
+        x, y = min(w - 1, max(0, int(sx * w))), min(h - 1, max(0, int(sy * h)))
+        col = np.median(rgb[max(0, y - 1):y + 2, max(0, x - 1):x + 2].reshape(-1, 3), 0).astype(np.int16)
+        near = (np.abs(rgb - col).max(-1) <= bg_tol(strength)) & (rgba[..., 3] > 8)
+        near[y, x] = True
+        out.append(connected(near, y, x))
+    return out
+
+
+def erase(rgba, mask):
+    """Make `mask` transparent. The figure's anti-aliased edge still has the background mixed in: its share is taken
+    out of the pixels next to the mask (otherwise a light halo is left around the figure)."""
+    if not mask.any():
+        return rgba
+    h, w = mask.shape
+    r = max(1, round(max(h, w) / 700))
+    band = _spread(mask, r) & ~mask
+    ys, xs = np.nonzero(band)
+    out = rgba.copy()
+    out[..., 3][mask] = 0
+    if len(ys) == 0:
+        return out
+    k = 2 * r + 1
+    pad = lambda a, v=0: np.pad(a, ((k, k), (k, k)) + ((0, 0),) * (a.ndim - 2), constant_values=v)
+    rgb, m = pad(rgba[..., :3]), pad(mask)
+    n, bg = np.zeros(len(ys), np.float32), np.zeros((len(ys), 3), np.float32)
+    off = [(dy, dx) for dy in range(-k, k + 1) for dx in range(-k, k + 1)]
+    for dy, dx in off:                             # background colour right here (it may be a gradient)
+        mm = m[ys + k + dy, xs + k + dx]
+        bg += rgb[ys + k + dy, xs + k + dx] * mm[:, None]
+        n += mm
+    bg /= np.maximum(n, 1)[:, None]
+    far = np.zeros(len(ys), np.float32)            # the figure's own colour: the least background-like one nearby
+    inside = pad(rgba[..., 3] > 8)
+    for dy, dx in off:
+        if max(abs(dy), abs(dx)) <= r:
+            q = np.abs(rgb[ys + k + dy, xs + k + dx] - bg).max(-1) * (inside & ~m)[ys + k + dy, xs + k + dx]
+            far = np.maximum(far, q)
+    c = rgba[ys, xs, :3].astype(np.float32)
+    a = np.clip(np.abs(c - bg).max(-1) / np.maximum(far, 1), 0, 1)
+    a = np.where(n > 0, a, 1.0)
+    col = bg + (c - bg) / np.maximum(a, 0.05)[:, None]
+    out[ys, xs, :3] = np.clip(col + 0.5, 0, 255).astype(np.uint8)
+    out[ys, xs, 3] = (rgba[ys, xs, 3] * a + 0.5).astype(np.uint8)
+    return out

@@ -46,6 +46,10 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
    - cut-out zone (scissors) - removes a part of the picture: it becomes transparent and takes no layers. The file itself
      is not changed. By default it is a lasso: click point by point, then click the first point or double-click to close it.
 
+   To remove a plain background, take the **eyedropper** and click the background: everything of this colour connected to
+   that point becomes transparent, the same colour inside the character (eyes, clothes) stays. Click gaps closed off by the
+   character separately. The slider sets how close the colour has to be.
+
    Drag to draw a zone - a strength slider appears on it. Right-click a zone button in tools to pick the shape
    (ellipse / rectangle, and lasso for the cut-out zone); right-click a zone or press Delete to remove it.
    For pictures with flat fills (logos, mascots, cel-shading) turn on **"FLAT COLORS"** at the bottom of the source:
@@ -119,6 +123,10 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
    - зона экономии (с точками) - то, что можно не детализировать: дым, участки фона и т. п.;
    - зона отрезания (ножницы) - убирает часть картинки: она станет прозрачной и не займет слоев. Сам файл не меняется.
      По умолчанию это лассо: ставьте точки кликами, затем щелкните по первой точке или дважды в любом месте, чтобы замкнуть.
+
+   Чтобы убрать однотонный фон, возьмите **пипетку** и щелкните по фону: все место этого цвета, связанное с точкой, станет
+   прозрачным, а такой же цвет внутри персонажа (глаза, одежда) останется. По просветам, замкнутым персонажем, щелкните
+   отдельно. Ползунок задает, насколько близким должен быть цвет.
 
    Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны на панели инструментов - форма (эллипс / прямоугольник,
    для зоны отрезания еще и лассо),

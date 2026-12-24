@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # the embedded Python doesn't look next to the script
 import flat_palette as fpal
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
@@ -52,6 +53,7 @@ TMP_PREFIX = "session_"
 IMG_EXT = {".png", ".webp", ".jpg", ".jpeg"}
 IMG_FORMATS = ("PNG", "JPEG", "WEBP")    # the only decoders used for a player's picture, whatever its extension says
 
+BG_TOLERANCE = 15           # starting tolerance of the background eyedropper, %
 CRASH_CODES = (3221225477, 3221226505, -1073741819, -1073740791)   # access violation / fail-fast: a native crash
 RECOVER_WAIT = 8            # seconds for the graphics driver to come back before the generator is started again
 RECOVER_TRIES = 2           # crashes in a row; a run that then works for RECOVER_CALM seconds gets its tries back
@@ -149,6 +151,10 @@ STRINGS = {
                    "Click a zone to select and drag it, right-click or Delete removes it.\n"
                    "Right-click this button: ellipse, rectangle or lasso.\n"
                    "Lasso: click point by point, close it with a click on the first point or a double-click, Esc - cancel.",
+        "tip_bg_tool": "Remove a plain background: click it, and everything of this colour connected to that point becomes transparent.\n"
+                       "The same colour inside the character (eyes, clothes) stays. Gaps closed off by the character need a click of their own.\n"
+                       "Too much or too little removed - move the tolerance slider. Right-click, Alt+click or Delete brings the background back.",
+        "tolerance": "Tolerance",
         "cut_label": "Cut out", "cut_all": "Everything is cut out - there is nothing to paint",
         "tip_clear": "Remove all zones",
         "tip_bg": "Preview background colour - pick the colour of the car",
@@ -180,7 +186,7 @@ STRINGS = {
         "vram_heavy": "These settings need almost all video memory - if generation gets slow, choose fewer layers or the Balanced preset",
         "vram_ok": "Video memory is free again - back to full speed",
         "not_square": "Not square {w}x{h} - it will be padded to a square with transparent margins",
-        "no_alpha": "No transparent background - the background will be painted with layers too",
+        "no_alpha": "No transparent background - use background remover tool (eyedropper icon) or else the background will be generated with layers too.",
         "no_cuda": "NVIDIA graphics card (CUDA) not found - generation will be very slow",
         "presets_cpu": ["For CPU"],
         "tip_preset_cpu": "No suitable NVIDIA graphics card found - only the light CPU preset is available:\nfaster on the processor, a somewhat simpler result.",
@@ -243,6 +249,10 @@ STRINGS = {
                    "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
                    "ПКМ по этой кнопке - эллипс, прямоугольник или лассо.\n"
                    "Лассо: ставьте точки кликами, замкните кликом по первой точке или двойным кликом, Esc - отмена.",
+        "tip_bg_tool": "Убрать однотонный фон: щелкните по нему - все место этого цвета, связанное с точкой, станет прозрачным.\n"
+                       "Такой же цвет внутри персонажа (глаза, одежда) останется. По просветам, замкнутым персонажем, щелкните отдельно.\n"
+                       "Убралось лишнее или не все - подвиньте ползунок допуска. ПКМ, Alt+клик или Delete - вернуть фон.",
+        "tolerance": "Допуск",
         "cut_label": "Отрезано", "cut_all": "Отрезана вся картинка - рисовать нечего",
         "tip_clear": "Удалить все зоны",
         "tip_bg": "Цвет фона превью - подберите под цвет машины",
@@ -274,7 +284,7 @@ STRINGS = {
         "vram_heavy": "Этим настройкам нужна почти вся видеопамять - если генерация пойдёт медленно, уменьшите число слоёв или выберите пресет «Баланс»",
         "vram_ok": "Видеопамять освободилась - скорость восстановлена",
         "not_square": "Не квадрат {w}x{h} - будет дополнен до квадрата прозрачными полями",
-        "no_alpha": "Нет прозрачного фона - фон тоже будет нарисован слоями",
+        "no_alpha": "Нет прозрачного фона - уберите его инструментом удаления фона (значок пипетки), иначе фон тоже будет нарисован слоями.",
         "no_cuda": "Видеокарта NVIDIA (CUDA) не найдена - генерация будет очень медленной",
         "presets_cpu": ["Для процессора"],
         "tip_preset_cpu": "Подходящая видеокарта NVIDIA не найдена - доступен только облегчённый режим для процессора:\nбыстрее, но результат немного проще.",
@@ -1251,7 +1261,17 @@ class StrengthPopup(QWidget):
             return
         t = self.track()
         f = min(max((x - t.x()) / t.width(), 0.0), 1.0)
-        z["st"] = int(round((10 + f * 90) / 5) * 5)
+        lo, step = self._range(z)
+        z["st"] = max(lo, int(round((lo + f * (100 - lo)) / step) * step))
+        self._changed(z)
+
+    @staticmethod
+    def _range(z):
+        return (1, 1) if z["kind"] == "bg" else (10, 5)      # lowest value, step
+
+    def _changed(self, z):
+        if z["kind"] == "bg":
+            self.main.bg_changed(40)
         self.update()
         self.view.update()
 
@@ -1270,9 +1290,9 @@ class StrengthPopup(QWidget):
     def wheelEvent(self, e):
         z = self._zone()
         if z:
-            z["st"] = min(100, max(10, z["st"] + (5 if e.angleDelta().y() > 0 else -5)))
-            self.update()
-            self.view.update()
+            lo, step = self._range(z)
+            z["st"] = min(100, max(lo, z["st"] + (step if e.angleDelta().y() > 0 else -step)))
+            self._changed(z)
 
     def paintEvent(self, e):
         z = self._zone()
@@ -1286,9 +1306,10 @@ class StrengthPopup(QWidget):
         p.setBrush(bg)
         p.drawPolygon(QPolygonF([QPointF(pf(0), b.top()), QPointF(pf(0), pf(0)), QPointF(pf(22), b.top())]))
         p.fillRect(b, bg)
-        draw_text(p, QRectF(pf(15), b.y(), pf(120), b.height()), self.main.t("zone_strength"), font("b", 15), C_MUTED)
+        draw_text(p, QRectF(pf(15), b.y(), pf(120), b.height()), self.main.t("tolerance" if z["kind"] == "bg" else "zone_strength"), font("b", 15), C_MUTED)
         t = self.track()
-        f = (z["st"] - 10) / 90
+        lo = self._range(z)[0]
+        f = (z["st"] - lo) / (100 - lo)
         p.fillRect(t, QColor("#141414"))
         p.fillRect(QRectF(t.x(), t.y(), t.width() * f, t.height()), QColor(183, 194, 205, 128))
         p.setPen(QPen(QColor("#282828"), pf(2)))
@@ -1448,6 +1469,10 @@ class SourceView(ImageView):
         x, y = self.to_canvas(pos)
         hits = []
         for i, z in enumerate(self.main.zones):
+            if z["kind"] == "bg":     # a removed background is picked with its own tool, it must not block the others
+                if self.main.tool == "bg" and self.main.in_removed(i, x, y):
+                    hits.append((float("inf"), i))
+                continue
             x0, y0, x1, y1 = z["r"]
             if zone_path(z).contains(QPointF(x, y)):
                 hits.append(((x1 - x0) * (y1 - y0), i))
@@ -1483,8 +1508,8 @@ class SourceView(ImageView):
             self.setCursor(Qt.CursorShape.ClosedHandCursor if (self.press and self.press[0] == "pan") else Qt.CursorShape.OpenHandCursor)
         elif self.lasso:
             self.setCursor(Qt.CursorShape.PointingHandCursor if self._at_first_point(pos) else Qt.CursorShape.CrossCursor)
-        elif not self.main.running() and self.zone_at(pos) is not None:
-            self.setCursor(Qt.CursorShape.SizeAllCursor)
+        elif not self.main.running() and (hit := self.zone_at(pos)) is not None:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if self.main.zones[hit]["kind"] == "bg" else Qt.CursorShape.SizeAllCursor)
         else:
             self.setCursor(Qt.CursorShape.CrossCursor)
 
@@ -1524,6 +1549,13 @@ class SourceView(ImageView):
             else:
                 self.lasso.append(self._canvas_point(pos))
                 self.update()
+        elif hit is not None and self.main.zones[hit]["kind"] == "bg":
+            if e.modifiers() & Qt.KeyboardModifier.AltModifier:
+                self.main.delete_zone(hit)
+            else:
+                self.main.select_zone(hit)
+        elif tool == "bg" and hit is None:
+            self.main.add_background(*self.to_canvas(pos))
         elif hit is not None:
             self.main.select_zone(hit)
             self.press = ("move", self.to_canvas(pos), list(self.main.zones[hit]["r"]), hit, False)
@@ -1642,7 +1674,10 @@ class SourceView(ImageView):
                 for c in cuts:
                     keep = keep.subtracted(c)
                 p.setClipPath(keep)
-            self.draw_image(p, m.flat_pix if (m.flat_on and m.flat_pix is not None) else m.src_pix)
+            self.draw_image(p, m.flat_pix if (m.flat_on and m.flat_pix is not None) else (m.nobg_pix or m.src_pix))
+            if m.bg_over is not None and m.tool == "bg" and not m.running():
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                p.drawPixmap(self.map_rect((0, 0, CANVAS, CANVAS)), m.bg_over, QRectF(m.bg_over.rect()))
             p.restore()
             self._draw_zones(p)
         else:
@@ -1672,6 +1707,13 @@ class SourceView(ImageView):
         shapes = []
         tr = self.canvas_to_screen()
         for i, z in enumerate(m.zones):
+            if z["kind"] == "bg":
+                if m.tool == "bg" and not m.running():       # the clicked point
+                    q = self.to_screen(z["r"][0], z["r"][1])
+                    p.setPen(QPen(QColor(0, 0, 0, 200), max(1.0, pf(1.5))))
+                    p.setBrush(C_LIME if i == m.sel else C_CUT)
+                    p.drawEllipse(q, pf(5), pf(5))
+                continue
             r = self.map_rect(z["r"])
             path = tr.map(zone_path(z))
             shapes.append((i, z, r, path))
@@ -1992,6 +2034,11 @@ class MainWindow(QWidget):
         self.flat_merge = int(self.settings.get("flat_merge", 25))
         self.flat_pal = None        # palette found in the source (preview), np [K,3] 0..1
         self.flat_pix = None        # source snapped to that palette (preview)
+        self.nobg = None            # square picture without the removed background (None = nothing removed)
+        self.nobg_pix = None
+        self.bg_masks = []          # removed area of every "bg" zone, in the order of the zones
+        self.bg_over = None         # "transparent" checkerboard over all of them, shown while the eyedropper is on
+        self._bg_src = None
         self.tool = "hi"
         self.space_pan = False
         self.zone_shape = {"hi": "ellipse", "lo": "ellipse", "cut": "lasso"}
@@ -2020,6 +2067,9 @@ class MainWindow(QWidget):
         self._flat_timer = QTimer(self)
         self._flat_timer.setSingleShot(True)
         self._flat_timer.timeout.connect(self._flat_recompute)
+        self._nobg_timer = QTimer(self)
+        self._nobg_timer.setSingleShot(True)
+        self._nobg_timer.timeout.connect(self._bg_recompute)
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start(200)
@@ -2074,9 +2124,10 @@ class MainWindow(QWidget):
         self.tool_btns = {
             "pan": ToolButton(self, lambda: "Tool_Hand.svg"),
             **{k: ToolButton(self, lambda k=k: zone_icon(k, self.zone_shape[k]), corner=True) for k in ("hi", "lo", "cut")},
+            "bg": ToolButton(self, lambda: "Tool_Background.svg"),
             "clear": ToolButton(self, lambda: "Tool_Clear.svg"),
         }
-        for k in ("pan", "hi", "lo", "cut"):
+        for k in ("pan", "hi", "lo", "cut", "bg"):
             self.tool_btns[k].clicked.connect(lambda k=k: self.set_tool(k))
         for k in ("hi", "lo", "cut"):
             self.tool_btns[k].menuRequested.connect(lambda k=k: self._shape_menu(k))
@@ -2096,7 +2147,7 @@ class MainWindow(QWidget):
                      (self.sp_masks, "tip_masks"), (self.lbl_masks, "tip_masks"), (self.ck_analyze, "tip_analyze"),
                      (self.sp_lines, "tip_lines"), (self.lbl_lines, "tip_lines"), (self.lbl_lines_pct, "tip_lines"),
                      (self.ck_no_lines, "tip_no_lines"), (self.tool_btns["pan"], "tip_hand"),
-                     (self.tool_btns["hi"], "tip_hi"), (self.tool_btns["lo"], "tip_lo"), (self.tool_btns["cut"], "tip_cut"),
+                     (self.tool_btns["hi"], "tip_hi"), (self.tool_btns["lo"], "tip_lo"), (self.tool_btns["cut"], "tip_cut"), (self.tool_btns["bg"], "tip_bg_tool"),
                      (self.tool_btns["clear"], "tip_clear"), (self.src_view.bg_btn, "tip_bg"),
                      (self.src_view.path_btn, "tip_path"), (self.bar, "tip_generate"), (self.stop_btn, "tip_stop"),
                      (self.btn_game, "tip_to_game"), (self.btn_save, "tip_save_as"), (self.btn_all, "tip_save_all"),
@@ -2182,7 +2233,7 @@ class MainWindow(QWidget):
         pw = (lw - px(13)) // 2
         self.src_view.setGeometry(L, top, pw, bot - top)
         self.res_view.setGeometry(L + pw + px(13), top, lw - pw - px(13), bot - top)
-        for i, k in enumerate(("pan", "hi", "lo", "cut", "clear")):
+        for i, k in enumerate(("pan", "hi", "lo", "cut", "bg", "clear")):
             self.tool_btns[k].setGeometry(px(19), px(202) + i * px(45), px(40), px(40))
         # right column
         log_top = bot - px(168)
@@ -2341,6 +2392,8 @@ class MainWindow(QWidget):
     def set_tool(self, k):
         self.tool = k
         self.src_view.lasso_cancel()
+        if self.sel is not None and self.zones[self.sel]["kind"] == "bg" and k != "bg":
+            self.select_zone(None)
         self._tools_visual()
 
     def _tools_visual(self):
@@ -2373,6 +2426,66 @@ class MainWindow(QWidget):
         if kind == "cut":
             self.cuts_changed()
 
+    # ---- background removed by a click
+    def add_background(self, x, y):
+        """Eyedropper: remove everything of this colour that is connected to the clicked point."""
+        if not (0 <= x < CANVAS and 0 <= y < CANVAS):
+            return
+        im = self._bg_source()
+        if im[int(y / CANVAS * im.shape[0]), int(x / CANVAS * im.shape[1]), 3] <= 8:      # already transparent
+            self.select_zone(None)
+            return
+        q = [int(x), int(y), int(x), int(y)]
+        self.zones.append({"kind": "bg", "shape": "rect", "r": q, "st": BG_TOLERANCE, "at": (x / CANVAS, y / CANVAS)})
+        self._bg_recompute()
+        self.select_zone(len(self.zones) - 1)
+
+    def _bg_source(self):
+        """The square picture as the generator sees it (not larger than its canvas), uint8 RGBA."""
+        if self._bg_src is None:
+            sq = self._square(self.src_img)
+            if sq.size[0] > CANVAS:
+                sq = sq.resize((CANVAS, CANVAS), Image.LANCZOS)
+            self._bg_src = np.asarray(sq, np.uint8)
+        return self._bg_src
+
+    def bg_changed(self, delay=0):
+        self._nobg_timer.start(delay)
+
+    def _bg_recompute(self):
+        self._nobg_timer.stop()
+        seeds = [(*z["at"], z["st"]) for z in self.zones if z["kind"] == "bg"]
+        if not seeds:
+            self.nobg, self.nobg_pix, self.bg_masks, self.bg_over = None, None, [], None
+        else:
+            src = self._bg_source()
+            self.bg_masks = fpal.background_regions(src, seeds)
+            mask = np.logical_or.reduce(self.bg_masks)
+            out = fpal.erase(src, mask)
+            self.nobg = Image.fromarray(out)
+            h, w = mask.shape
+            self.nobg_pix = QPixmap.fromImage(QImage(out.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888).copy())
+            yy, xx = np.mgrid[0:h, 0:w] * 40 // max(h, w)
+            over = np.empty((h, w, 4), np.uint8)
+            over[..., :3] = np.where((yy + xx) % 2, 120, 165)[..., None]
+            over[..., 3] = mask * 170
+            self.bg_over = QPixmap.fromImage(QImage(over.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888).copy())
+        self.cuts_changed()
+        self.src_view.update()
+
+    def in_removed(self, i, x, y):
+        k = sum(z["kind"] == "bg" for z in self.zones[:i])
+        if k >= len(self.bg_masks) or not (0 <= x < CANVAS and 0 <= y < CANVAS):
+            return False
+        m = self.bg_masks[k]
+        return bool(m[int(y / CANVAS * m.shape[0]), int(x / CANVAS * m.shape[1])])
+
+    def _painted(self):
+        """The square picture that really gets painted: without the removed background and the cut-out zones."""
+        if self._nobg_timer.isActive():
+            self._bg_recompute()
+        return cut_out(self.nobg if self.nobg is not None else self._square(self.src_img), self.zones)
+
     def cuts_changed(self):
         """The picture that gets painted has changed: find the flat colours again without the cut-out parts."""
         if self.flat_on:
@@ -2391,12 +2504,14 @@ class MainWindow(QWidget):
         self.select_zone(None)
         if kind == "cut":
             self.cuts_changed()
+        elif kind == "bg":
+            self._bg_recompute()
 
     def clear_zones(self):
         self.zones = []
         self.src_view.lasso_cancel()
         self.select_zone(None)
-        self.cuts_changed()
+        self._bg_recompute()
 
     def views_changed(self):
         self.src_view.update_popup()
@@ -2512,7 +2627,7 @@ class MainWindow(QWidget):
         if not self.flat_on or self.src_img is None:
             self.src_view.update()
             return
-        sq = self._square(self.src_img)
+        sq = self.nobg if self.nobg is not None else self._square(self.src_img)
         if sq.size[0] != 1024:      # like the generator: smooth resize first (small pictures up), then snap colours
             sq = sq.resize((1024, 1024), Image.BOX if sq.size[0] > 1024 else Image.BICUBIC)
         sq = cut_out(sq, self.zones)
@@ -2622,7 +2737,8 @@ class MainWindow(QWidget):
         self.not_copied = False
         self._show_previous()
         self.vs.z, self.vs.c = 1.0, [0.5, 0.5]
-        self.zones, self.sel = [], None
+        self.zones, self.sel, self._bg_src = [], None, None
+        self._bg_recompute()
         self.src_view.lasso_cancel()
         self.flat_pal, self.flat_pix = None, None
         if self.flat_on:
@@ -2692,8 +2808,8 @@ class MainWindow(QWidget):
         if self.src_path is None or self.running():
             return
         self.src_view.lasso_cancel()
-        cuts = any(z["kind"] == "cut" for z in self.zones)
-        square = cut_out(self._square(self.src_img), self.zones)
+        cuts = any(z["kind"] in ("cut", "bg") for z in self.zones)
+        square = self._painted()
         if cuts and square.getchannel("A").getextrema()[1] == 0:
             self._log("error", self.t("cut_all"))
             return
@@ -2724,7 +2840,7 @@ class MainWindow(QWidget):
         if self.flat_on:
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
-            if z["kind"] == "cut":       # already applied to the picture
+            if z["kind"] in ("cut", "bg"):       # already applied to the picture
                 continue
             flag = "--face" if z["kind"] == "hi" else "--low"
             # "--face=..." form: a zone sticking out of the picture starts with a minus, argparse would take it for an option
