@@ -68,10 +68,11 @@ PRESET_ARGS = [["--iters", it, "--overshoot", ov] for it, ov in (("800", "1.5"),
 
 def engine_timing(preset, lines):
     """First guess of (generation, analysis) seconds for 900 layers without zones; one run on this PC corrects it.
-    Measured at Balanced: i5-8300 (8 threads) ~40 + 16 s, i7-9750 (12) ~35 + 14 s, Ryzen 7 7800X3D (16) 17 + 7 s."""
+    Measured at Balanced: i5-8300 (8 threads) ~40 + 16 s, i7-9750 (12) ~35 + 14 s, Ryzen 7 7800X3D (16) 17 + 7 s;
+    since then the analysis polishes longer, in step with the preset (7800X3D: 11-12 s at Balanced)."""
     k = (0.45, 1.0, 1.6, 2.6)[preset] * (1.3 if lines else 1.0)
     threads = os.cpu_count() or 8
-    return (14 + 210 / threads) * k, 5 + 90 / threads
+    return (14 + 210 / threads) * k, (5 + 90 / threads) * (1.0, 1.6, 2.2, 2.9)[preset]
 
 
 def run_scale(n, zones):
@@ -2645,7 +2646,7 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- time estimate
     def _timing_key(self):
-        return f"v2:{self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
+        return f"v3:{self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
 
     def _timing(self, key):
         return self.settings.get("timing", {}).get(key) or engine_timing(int(key[3]), key.endswith("|1"))

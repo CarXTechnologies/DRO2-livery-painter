@@ -199,6 +199,9 @@ def zone_mask(hw, zones, k, feather=0.0, weighted=False):
     return m
 
 
+# a figure cut by the edge of the picture: without this the layers stick out past that edge, unseen in the preview.
+# greedy = width of the watched strip (share of the canvas), size = raster of the polishing view (canvas / 4 on every side)
+FRAME = {"on": False, "greedy": 0.08, "size": 384, "weight": 1.0}
 ZONE_MAX_CROPS = 6   # joint optimisation renders every close-up on every step: dozens of zones would cost hours
 
 
@@ -506,8 +509,8 @@ def to_json_shapes(shapes: Shapes):
     out = []
     for i in range(len(cx)):
         sh = {"type": 16,
-                    "data": [int(round(cx[i])), int(round(cy[i])), max(1, int(round(rx[i]))), max(1, int(round(ry[i]))),
-                             int(round(math.degrees(th[i]))) % 360],
+                    "data": [round(float(cx[i]), 1), round(float(cy[i]), 1), max(0.5, round(float(rx[i]), 1)), max(0.5, round(float(ry[i]), 1)),
+                             round(math.degrees(th[i]) % 360, 1)],
                     "color": [int(round(v * 255)) for v in col[i]] + [int(round(a[i] * 255))],
                     "score": 0}
         if kind[i] > 0:
@@ -536,8 +539,19 @@ def prune(shapes_json, target_np, wmap_np, bg, canvas_px, n_keep, work=560, log=
     """Exact-cost pruning + colour refit."""
     ref = np.asarray(Image.fromarray((target_np * 255).astype(np.uint8)).resize((work, work), Image.LANCZOS), np.float32) / 255
     wm = np.asarray(Image.fromarray(wmap_np).resize((work, work), Image.BILINEAR), np.float32)
+    placed = shapes_json
+    if FRAME["on"]:         # paint past the edge of the picture counts too
+        m = int(round(work * FRAME["greedy"]))
+        M = m * canvas_px / work
+        framed = np.empty((work + 2 * m, work + 2 * m, 3), np.float32)
+        framed[:] = bg
+        framed[m:-m, m:-m] = ref
+        ref = framed
+        wm = np.pad(wm, m, constant_values=FRAME["weight"] * float(np.median(wm)))
+        placed = [{**sh, "data": [sh["data"][0] + M, sh["data"][1] + M, *sh["data"][2:]]} for sh in shapes_json]
+        canvas_px = canvas_px + 2 * M
     out = [{**shapes_json[i], "color": [int(round(float(v) * 255)) for v in c] + [int(shapes_json[i]["color"][3])]}
-           for i, c in cpu_engine.prune(ME, shapes_json, ref, wm, bg, canvas_px, n_keep, FLAT["pal"] is None)]
+           for i, c in cpu_engine.prune(ME, placed, ref, wm, bg, canvas_px, n_keep, FLAT["pal"] is None)]
     log(f"  pruned {len(shapes_json)} -> {len(out)}")
     return darken_json_lines(out)
 
@@ -652,6 +666,10 @@ def main(argv=None):
         straight = simplify_zones(straight, alpha, lows, P, faces)
         target = straight * alpha[..., None] + np.asarray(bg, np.float32) * (1 - alpha[..., None])
         log(f"low-priority zones: {len(lows)}")
+    rim = np.concatenate([alpha[:2].max(0), alpha[-2:].max(0), alpha[:, :2].max(1), alpha[:, -2:].max(1)])
+    FRAME["on"] = int((rim > 0.1).sum()) >= 6
+    if FRAME["on"]:
+        log("the figure touches the edge of the picture: the outside is kept clean")
     if args.flat_colors is not None:   # flat colours: palette + the target snapped to it (no in-between shades)
         global A_MAX
         A_MAX = 1.0
@@ -708,7 +726,9 @@ def main(argv=None):
         # then the detail layers go on top of the masks (they are not cut, so they also repair mask edges)
         log(f"  base layers under the masks: {nb}")
         pb = cpu_engine.greedy(ME, greedy_target, wg / wg.mean(), nb, P, max_lines=0, **gk)
-        Pb, Tb = cpu_engine.render(ME, [(Shapes(**pb), False), (masks, True)], (0, 0, P, P), (gres, gres), 0.5)
+        m = int(round(gres * FRAME["greedy"])) if FRAME["on"] else 0
+        M = m * P / gres
+        Pb, Tb = cpu_engine.render(ME, [(Shapes(**pb), False), (masks, True)], (-M, -M, P + M, P + M), (gres + 2 * m,) * 2, 0.5)
         start = [Pb + Tb * np.asarray(b_, np.float32)[:, None, None] for _, b_ in greedy_target]
         wd = (wmap * (1 + (args.spill_penalty - 1) * (alpha < 0.5))).astype(np.float32)
         pd = cpu_engine.greedy(ME, greedy_target, wd / wd.mean(), n0 - nb, P, max_lines=max_lines, start=start, **gk)
@@ -761,11 +781,11 @@ def main(argv=None):
     if args.analyze:
         levels = [int(v) for v in args.analyze.split(",") if v.strip()]
         analyze(js, levels, args.analyze_tol, out,
-                (straight_orig, alpha, faces, P, wmap, target4, prune_target, prune_bg, args.res, pbg, lows), log=log, n_top=len(post))
+                (straight_orig, alpha, faces, P, wmap, target4, prune_target, prune_bg, args.res, pbg, lows), log=log, n_top=len(post), iters=max(150, args.iters // 5))
         log(f"total {time.time() - t0:.0f}s")
 
 
-def analyze(js, levels, tol, out, ctx, log=print, n_top=0):
+def analyze(js, levels, tol, out, ctx, log=print, n_top=0, iters=500):
     """Quality vs layer count: prune the finished livery step by step (+ short re-optimisation).
     n_top: clean-up masks at the very end of js - they stay on top of every pruned variant."""
     straight, alpha, faces, P, wmap, target4, prune_target, prune_bg, res, pbg, lows = ctx
@@ -783,7 +803,7 @@ def analyze(js, levels, tol, out, ctx, log=print, n_top=0):
         cur = prune(cur, prune_target, wpr, prune_bg, P, max(1, n - len(mks) - len(top)), log=lambda m: None)
         nb = sum(1 for sh_ in cur if sh_.get("_b"))
         sh = Shapes(**from_json_shapes(cur))
-        joint_opt(sh, target4, wmap, P, faces, 150, res, lr=0.3, log=lambda m: None, tag="#a",
+        joint_opt(sh, target4, wmap, P, faces, iters, res, lr=0.5, log=lambda m: None, tag="#a",
                   masks=msh, mask_at=nb if msh is not None else None)
         cur = to_json_shapes(sh)
         for i, sh_ in enumerate(cur):

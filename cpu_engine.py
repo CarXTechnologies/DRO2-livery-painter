@@ -100,6 +100,7 @@ def greedy(g, target, wmap, n_shapes, canvas_px, res=256, seed=0, log=print, ell
     else:
         cs = [np.broadcast_to(np.asarray(b, np.float32)[:, None, None], (3, res, res)) for _, b in target]
     strong = g.strong_lows(lows)
+    m = int(round(res * g.FRAME["greedy"])) if g.FRAME["on"] else 0       # the strip around the picture that must stay clean
     k = res / canvas_px
     low = g.effective_masks((res, res), faces, strong, k, False)[1] > 0.5 if strong else np.zeros(0, bool)
     noline = g.effective_masks((res, res), no_line_zones, lows, k, False)[0] > 0.5 if no_line_zones else np.zeros(0, bool)
@@ -116,13 +117,28 @@ def greedy(g, target, wmap, n_shapes, canvas_px, res=256, seed=0, log=print, ell
     if g.FLAT["pal"] is not None:
         pal = g.FLAT["pal"]
         maps = g.area(g.FLAT["onehot"], (res, res))
+    w, target_, canvas_, low, noline = g.area(wmap, (res, res)), np.stack(ts), np.stack(cs), low.astype(np.int32), noline.astype(np.int32)
+    M = m / k
+    if m:
+        around = lambda a, v: np.pad(a, [(0, 0)] * (a.ndim - 2) + [(m, m), (m, m)], constant_values=v)
+        back = [np.broadcast_to(np.asarray(b, np.float32)[:, None, None], (3, res + 2 * m, res + 2 * m)) for _, b in target]
+        inside = around(np.ones((res, res), bool), False)
+        target_ = np.where(inside, around(target_, 0), np.stack(back))
+        if start is None:           # a given start already includes the strip
+            canvas_ = np.where(inside, around(canvas_, 0), np.stack(back))
+        w = around(w, g.FRAME["weight"] * float(np.median(w)))
+        low, noline, maps = (around(a, 0) if a.size else a for a in (low, noline, maps))
+        ol = ol + np.array([M, M, 0], np.float32) if ol.size else ol
+        res, canvas_px = res + 2 * m, canvas_px + 2 * M
     r = _run(0, {**_bank(g), "ints": np.array([res, n_shapes, GREEDY["islands"], GREEDY["tries"], GREEDY["climb"], per_step,
                                                10 ** 9 if max_lines is None else max_lines, seed], np.int32),
-                 "floats": np.array([canvas_px, ellipse_share], np.float32), "target": np.stack(ts), "canvas": np.stack(cs),
-                 "weight": g.area(wmap, (res, res)), "low": low.astype(np.int32), "noline": noline.astype(np.int32), "outline": ol,
+                 "floats": np.array([canvas_px, ellipse_share], np.float32), "target": target_, "canvas": canvas_,
+                 "weight": w, "low": low, "noline": noline, "outline": ol,
                  "fams": np.array([k_ for f in fams for k_ in f], np.int32),
                  "famstart": np.cumsum([0] + [len(f) for f in fams]).astype(np.int32), "pal": pal, "palmaps": maps}, log)
     r["col"] = r["col"].reshape(-1, 3)
+    if m:
+        r["cx"], r["cy"] = r["cx"] - M, r["cy"] - M
     n = np.bincount(r["kind"], minlength=len(g.BANK["paths"]))
     log("  greedy shape usage: " + ", ".join(f"{g.BANK['paths'][i].split('/')[-1]}={c}" for i, c in sorted(enumerate(n), key=lambda x: -x[1]) if c))
     return r
@@ -153,6 +169,12 @@ def joint_opt(g, shapes, target, wmap, canvas_px, faces, iters, res, face_res, l
     view((0, 0, canvas_px, canvas_px), (res, res), target, wmap, 1.0)
     for box, size, (X0, Y0, X1, Y1) in g.crop_views(faces, canvas_px, target.shape[-1], face_res):
         view(box, size, target[:, Y0:Y1, X0:X1], wmap[Y0:Y1, X0:X1], 0.5)
+    if g.FRAME["on"]:        # everything around the picture: transparent, the picture itself doesn't count here
+        s, q = g.FRAME["size"], g.FRAME["size"] // 6
+        w = np.full((s, s), g.FRAME["weight"] * float(np.median(wmap)), np.float32)
+        w[q:-q, q:-q] = 0
+        M = canvas_px / 4
+        view((-M, -M, canvas_px + M, canvas_px + M), (s, s), np.zeros((4, s, s), np.float32), w, 1.5 ** 2)
     extra, live = _live(g)
     r = _run(1, {**_bank(g), **job, **extra, "ints": np.array([n, nm, at, iters, flat, not tag.startswith(("#1", "#2")), ord(tag[-1]) if tag else 48], np.int32),
                  "floats": np.array([canvas_px, lr, g.A_MIN, g.A_MAX], np.float32), "params": p, "kind": kind}, log, live)["params"].reshape(-1, 9)

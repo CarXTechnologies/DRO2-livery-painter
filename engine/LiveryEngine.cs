@@ -966,9 +966,17 @@ sealed unsafe class Joint
         }
     }
 
+    /// Nothing in the tile counts (the inside of the frame view).
+    static bool Empty(View v, int ty, int tx, int h, int w)
+    {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (v.Wt[(ty + y) * v.W + tx + x] != 0) return false;
+        return true;
+    }
+
     void TileStep(View v, int ty, int tx, List<int> ids, float soft, float[] col, Work wk)
     {
         int h = Math.Min(Tile, v.H - ty), w = Math.Min(Tile, v.W - tx), hw = v.H * v.W, need = ids.Count * Tile * Tile;
+        if (Empty(v, ty, tx, h, w)) return;
         if (wk.Px.Length < need) { wk.Px = new int[need * 3 / 2]; wk.Al = new float[need * 3 / 2 * 7]; }
         if (wk.Off == null || wk.Off.Length < ids.Count + 1) wk.Off = new int[ids.Count * 2 + 16];
         float* c = stackalloc float[Tile * Tile * 4];     // premultiplied r g b, transmittance
