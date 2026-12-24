@@ -51,6 +51,11 @@ TMP_PREFIX = "session_"
 IMG_EXT = {".png", ".webp", ".jpg", ".jpeg"}
 IMG_FORMATS = ("PNG", "JPEG", "WEBP")    # the only decoders used for a player's picture, whatever its extension says
 
+CRASH_CODES = (3221225477, 3221226505, -1073741819, -1073740791)   # access violation / fail-fast: a native crash
+RECOVER_WAIT = 8            # seconds for the graphics driver to come back before the generator is started again
+RECOVER_TRIES = 2           # crashes in a row; a run that then works for RECOVER_CALM seconds gets its tries back
+RECOVER_CALM = 180
+
 PRESET_ARGS = [
     ["--iters", "500", "--greedy-batch", "256", "--greedy-rounds", "1"],
     [],
@@ -156,6 +161,12 @@ STRINGS = {
         "st_stopped_saved": "Stopped - the {n}-layer result is saved",
         "error_exit": "Generation failed (code {code}) - turn on \"Show all\" to see the details",
         "error_crash": "The generator crashed (code {code}) - usually a graphics driver or hardware hiccup. Try again; if it repeats, update the NVIDIA driver and turn off GPU / memory overclocking",
+        "recovering": "The generator crashed (a graphics driver hiccup) - continuing from the last saved point in {s} s, attempt {i} of {n}",
+        "recovered": "Generation continues",
+        "st_recover": "Waiting for the graphics driver",
+        "in_game": "Already in the game: {n} layers", "prev_result": "Previous generation: {n} layers, not copied to the game",
+        "no_preview": "This result has no preview, but it can be copied and saved",
+        "ask_copy": "Copy the {n}-layer result to the game before closing?",
         "vram_low": "Only {free:.1f} GB of video memory is free (another program, e.g. the game, is using it).\n\n"
                     "Generation may run many times slower. Close the game first?\n\nStart anyway?",
         "vram_log": "Another program (a game?) is using a lot of video memory - close it, otherwise generation can be many times slower",
@@ -239,6 +250,12 @@ STRINGS = {
         "st_stopped_saved": "Остановлено - результат на {n} слоев сохранен",
         "error_exit": "Генерация завершилась с ошибкой (код {code}) - включите \"Показать все\", чтобы увидеть подробности",
         "error_crash": "Генератор аварийно завершился (код {code}) - обычно это сбой драйвера видеокарты или железа. Запустите ещё раз; если повторяется - обновите драйвер NVIDIA и отключите разгон видеокарты и памяти",
+        "recovering": "Генератор аварийно завершился (сбой драйвера видеокарты) - продолжу с последней сохраненной точки через {s} с, попытка {i} из {n}",
+        "recovered": "Генерация продолжается",
+        "st_recover": "Ожидание драйвера видеокарты",
+        "in_game": "Уже в игре: {n} слоев", "prev_result": "Прошлая генерация: {n} слоев, в игру не скопирована",
+        "no_preview": "У этого результата нет превью, но его можно скопировать и сохранить",
+        "ask_copy": "Скопировать результат на {n} слоев в игру перед закрытием?",
         "vram_low": "Свободно всего {free:.1f} ГБ видеопамяти (ее занимает другая программа, например игра).\n\n"
                     "Генерация может идти в разы медленнее. Лучше сначала закрыть игру.\n\nВсе равно запустить?",
         "vram_log": "Другая программа (игра?) занимает много видеопамяти - закройте её, иначе генерация может идти в разы медленнее",
@@ -291,6 +308,49 @@ def save_settings(data):
         SETTINGS.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError:
         pass
+
+
+def copy_file(src, dst):
+    """shutil.copy that is fine with copying a file onto itself."""
+    if not (Path(dst).exists() and os.path.samefile(src, dst)):
+        shutil.copy(src, dst)
+
+
+def game_stem(name):
+    """How a picture's results are named in the game folder (without the layer count)."""
+    return name.replace(" ", "_")
+
+
+def find_results(src: Path):
+    """Earlier results of this picture: copied to the game and saved next to the picture, newest first."""
+    found = []
+    for folder, stem, sep, game in ((GAME_DIR, game_stem(src.stem), "_", True), (src.parent, src.stem, ".gen", False)):
+        rx = re.compile(re.escape(stem + sep) + r"(\d+)\.json", re.IGNORECASE)
+        try:
+            for f in folder.iterdir():
+                m = rx.fullmatch(f.name)
+                if m:
+                    found.append({"layers": int(m.group(1)), "json": str(f), "png": str(f.with_suffix(".png")),
+                                  "game": game, "old": True, "time": f.stat().st_mtime})
+        except OSError:
+            pass
+    found.sort(key=lambda r: -r["time"])
+    rows, data = {}, {}
+    for r in found:
+        try:
+            body = Path(r["json"]).read_bytes()
+            if not json.loads(body).get("shapes"):
+                continue
+        except (OSError, ValueError, AttributeError):
+            continue
+        n = r["layers"]
+        if n not in rows:
+            rows[n], data[n] = r, body
+        elif body == data[n]:          # the same result in both places
+            rows[n]["game"] = rows[n]["game"] or r["game"]
+            if not Path(rows[n]["png"]).exists():
+                rows[n]["png"] = r["png"]
+    return sorted(rows.values(), key=lambda r: -r["time"])
 
 
 def fmt_time(sec):
@@ -1559,14 +1619,16 @@ class ResultView(ImageView):
         if m.res_pix is not None:
             p.fillRect(self.rect(), m.run_bg)
             self.draw_image(p, m.res_pix)
-            self.corner_text(p, m.t("n_layers", n=m.res_n), m.run_bg)
+            self.corner_text(p, m.result_caption(), m.run_bg)
         else:
             p.fillRect(self.rect(), C_PANEL)
             r = QRectF(self.rect()).center()
             box = QRectF(r.x() - pf(110), r.y() - pf(30), pf(220), pf(60))
             p.setFont(font("b", 15))
             p.setPen(C_DIM)
-            p.drawText(box, int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), m.t("result_empty"))
+            p.drawText(box, int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), m.t("no_preview" if m.rows else "result_empty"))
+            if m.rows:
+                self.corner_text(p, m.result_caption(), C_PANEL)
         self.draw_title(p, "result", m.res_pix is not None)
 
 
@@ -1807,7 +1869,11 @@ class MainWindow(QWidget):
         self.t_start = 0.0
         self.out_json: Path | None = None
         self.main_saved = False
+        self.not_copied = False       # a result generated in this window has not been copied to the game yet
         self.run_log = None
+        self._recover_timer = QTimer(self)
+        self._recover_timer.setSingleShot(True)
+        self._recover_timer.timeout.connect(self._recover)
         self.phase_key = "st_start"
         self._bg_pm = None
         self._bg_key = None
@@ -2191,7 +2257,7 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- state
     def running(self):
-        return self.proc is not None and self.proc.poll() is None
+        return self._recover_timer.isActive() or (self.proc is not None and self.proc.poll() is None)
 
     def has_image(self):
         return self.src_pix is not None
@@ -2404,6 +2470,8 @@ class MainWindow(QWidget):
             self._log("warn", self.t("no_alpha"))
         self.rows, self.rec, self.sel_row = [], None, None
         self.res_pix = None
+        self.not_copied = False
+        self._show_previous()
         self.vs.z, self.vs.c = 1.0, [0.5, 0.5]
         self.zones, self.sel = [], None
         self.flat_pal, self.flat_pix = None, None
@@ -2414,6 +2482,23 @@ class MainWindow(QWidget):
         self.src_view.relayout()
         self.views_changed()
         self.table.update()
+
+    def _show_previous(self):
+        """Results of earlier generations of this picture: the newest one is shown, the rest are in the table."""
+        found = find_results(self.src_path)[:12]
+        if not found:
+            return
+        self.rows, self.rec = sorted(found, key=lambda r: -r["layers"]), None
+        self.sel_row = self.rows.index(found[0])
+        self._show_result(Path(found[0]["png"]), found[0]["layers"])
+
+    def result_caption(self):
+        r = self._sel()
+        if r and r.get("game"):
+            return self.t("in_game", n=r["layers"])
+        if r and r.get("old"):
+            return self.t("prev_result", n=r["layers"])
+        return self.t("n_layers", n=self.res_n)
 
     @staticmethod
     def _square(im):
@@ -2490,18 +2575,14 @@ class MainWindow(QWidget):
         levels = [int(n * f) // 10 * 10 for f in (5 / 6, 2 / 3, 1 / 2, 1 / 3)] if self.ck_analyze.checked else []
         cmd += ["--analyze", ",".join(map(str, levels))]
         self._log("info", "> " + " ".join(f'"{c}"' if " " in c else c for c in cmd[2:]))
-        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     encoding="utf-8", errors="replace", env=env, cwd=str(HERE), creationflags=flags)
-        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        self._cmd = cmd + ["--checkpoint", str(run_dir / "resume.pt")]
+        self._crashes, self._recovered = 0, False
+        self.not_copied = False
+        self._launch(self._cmd)
         self.t_start = time.time()
         self._run_key, self._run_n, self._run_analyze = self._timing_key(), n, self.ck_analyze.checked
         self._run_estimate = self.estimate()
         self._stopped = False
-        self._traceback = False
-        self._oom = None
-        self._gpu_unsupported = False
         self.run_bg = QColor(self.bg)
         self.bar.progress = 0.0
         self.bar.label = "~" + fmt_time(self._run_estimate)
@@ -2513,6 +2594,38 @@ class MainWindow(QWidget):
         self.views_changed()
         self.table.update()
 
+    def _launch(self, cmd):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        self._traceback = False
+        self._oom = None
+        self._gpu_lost = False
+        self._gpu_unsupported = False
+        self._t_launch = time.time()
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     encoding="utf-8", errors="replace", env=env, cwd=str(HERE), creationflags=flags)
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+
+    def _try_recover(self, code):
+        """After a driver crash: wait for the driver, then go on from the last recovery point. False = give up."""
+        if self._stopped or self._oom or not (code in CRASH_CODES or self._gpu_lost):
+            return False
+        if time.time() - self._t_launch > RECOVER_CALM:
+            self._crashes = 0
+        if self._crashes >= RECOVER_TRIES:
+            return False
+        self._crashes += 1
+        self._recovered = True
+        self.proc = None
+        self.phase_key = "st_recover"
+        self._log("warn", self.t("recovering", s=RECOVER_WAIT, i=self._crashes, n=RECOVER_TRIES) + f" ({code})")
+        self._recover_timer.start(RECOVER_WAIT * 1000)
+        return True
+
+    def _recover(self):
+        self._log("info", self.t("recovered"))
+        self._launch(self._cmd + ["--resume"])
+
     def _reader(self, proc):
         for line in proc.stdout:
             self.q.put(("line", line.rstrip()))
@@ -2521,7 +2634,11 @@ class MainWindow(QWidget):
     def stop(self):
         if self.running():
             self._stopped = True
-            self.proc.kill()
+            if self._recover_timer.isActive():     # stopped while waiting for the driver: there is no process to kill
+                self._recover_timer.stop()
+                self._on_done(1)
+            else:
+                self.proc.kill()
 
     def _poll(self):
         try:
@@ -2555,8 +2672,10 @@ class MainWindow(QWidget):
             if not self._gpu_unsupported:
                 self._log("warn", self.t("gpu_unsupported"))
             self._gpu_unsupported = True
-        if "outofmemoryerror" in low or "cuda out of memory" in low:
+        if "outofmemoryerror" in low or "cuda out of memory" in low or "cuda error: out of memory" in low:
             self._oom = "oom_gpu"
+        elif ("cuda error" in low or "cudnn_status" in low) and "device-side assert" not in low:
+            self._gpu_lost = True       # the driver was reset, but Python survived to report it
         elif "not enough memory" in low or "memoryerror" in low:
             self._oom = self._oom or "oom_ram"
         if "Warning" in line or "warnings.warn" in line or "torch.as_tensor" in line:
@@ -2577,10 +2696,10 @@ class MainWindow(QWidget):
                         self._g_off += self._g_last
                     self._g_last = total
                     done, total = self._g_off + done, max(self._g_total, self._g_off + total)
-                self.bar.progress = a + span * done / total
+                self.bar.progress = max(self.bar.progress, a + span * done / total)   # a resumed run never goes back
                 self.phase_key = key
         if "pruned" in line:
-            self.bar.progress = 0.72
+            self.bar.progress = max(self.bar.progress, 0.72)
         if line.startswith("saved"):
             self.bar.progress = 0.88
             self.phase_key = "st_analysis"
@@ -2600,9 +2719,13 @@ class MainWindow(QWidget):
         if self.main_saved or not self.out_json.exists():
             return
         self.main_saved = True
+        self.not_copied = True
         final = self.src_path.with_name(self.out_json.name)          # e.g. picture.gen900.json
         try:
             shutil.copy(self.out_json, final)
+            preview = self.out_json.with_suffix(".png")
+            if preview.exists():      # shown when the picture is opened again
+                shutil.copy(preview, final.with_suffix(".png"))
             self._log("info", self.t("result_saved", path=final))
         except OSError as e:
             self._log("error", self.t("write_fail", path=final, err=e.strerror or e))
@@ -2616,6 +2739,8 @@ class MainWindow(QWidget):
     def _on_done(self, code):
         el = time.time() - self.t_start
         self.proc_code = code
+        if code != 0 and self._try_recover(code):
+            return
         self.bar.setToolTip(self.t("tip_generate"))
         if code != 0:
             self.bar.state = "ready"
@@ -2625,17 +2750,22 @@ class MainWindow(QWidget):
                 self._log("warn", self.t("st_stopped_saved", n=self._run_n))
             elif self._stopped:
                 self._log("info", self.t("st_stopped"))
-            elif code in (3221225477, 3221226505, -1073741819, -1073740791):   # access violation / fail-fast: native crash
+            elif code in CRASH_CODES or self._gpu_lost:
                 self._log("error", self.t("error_crash", code=code))
             else:
                 self._log("error", self.t("error_exit", code=code))
             self.proc = None
+            if not self.main_saved:      # nothing new: bring back the earlier results of this picture
+                self._show_previous()
+                self.views_changed()
+                self.table.update()
             self._update_state()
             self._tb_finish(TaskbarProgress.ERROR if not (self._stopped or self.main_saved) else TaskbarProgress.NONE)
             return
         self.proc = None
         self._publish_main_result()
-        self._record_timing(el)
+        if not self._recovered:      # waiting and repeated steps would spoil the time estimate
+            self._record_timing(el)
         self.bar.progress = 1.0
         self.bar.label = self.t("done_in", t=fmt_time(el))
         self.bar.set_state("done")
@@ -2646,11 +2776,14 @@ class MainWindow(QWidget):
             data = json.loads(summ.read_text(encoding="utf-8")) if summ.exists() else None
         except (OSError, ValueError):
             pass
+        copied = {r["layers"] for r in self.rows if r.get("game")}      # copied while the analysis was still running
         if data:
             self.rows, self.rec = data["rows"], data["recommended"]
         else:  # analysis off (or its summary is unreadable)
             self.rows = [{"layers": self._run_n, "json": str(self.out_json), "png": str(self.out_json.with_suffix(".png"))}]
             self.rec = None
+        for r in self.rows:
+            r["game"] = r["layers"] in copied
         self.sel_row = next((i for i, r in enumerate(self.rows) if r["layers"] == self.rec), 0)
         self._show_result(Path(self.rows[self.sel_row]["png"]), self.rows[self.sel_row]["layers"])
         self._update_state()
@@ -2664,10 +2797,16 @@ class MainWindow(QWidget):
             self.table.update()
 
     def _show_result(self, png_path: Path, n):
+        self.res_n = n
         if not png_path or not Path(png_path).exists():
+            self.res_pix = None
+            self.res_view.update()
             return
         self.res_pix = QPixmap(str(png_path))
-        self.res_n = n
+        r = self._sel()
+        if r and r.get("old"):        # an earlier result was painted over its own background colour
+            c = self.res_pix.copy(0, 0, 1, 1).toImage().pixelColor(0, 0)
+            self.run_bg = QColor(c.red(), c.green(), c.blue())
         self.res_view.update()
 
     def _sel(self):
@@ -2675,18 +2814,26 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- output
     def to_game(self):
-        """Copy the selected JSON + a preview of that result (same name) into the game's Generated_Stickers folder."""
+        """Copy the selected JSON + a preview of that result (same name) into the game's Generated_Stickers folder.
+        False = it could not be written."""
         r = self._sel()
         if not r:
-            return
-        stem = f"{self.src_path.stem}_{r['layers']}".replace(" ", "_")
+            return True
+        stem = f"{game_stem(self.src_path.stem)}_{r['layers']}"
         dst_json = GAME_DIR / (stem + ".json")
         dst_img = GAME_DIR / (stem + ".png")          # preview of the generated result, to judge the file later
-        if (dst_json.exists() or dst_img.exists()) and not self.ask(self.t("exists", name=stem)):
-            return
+        try:
+            same = dst_json.exists() and dst_json.read_bytes() == Path(r["json"]).read_bytes()
+        except OSError:
+            same = False
+        if same and dst_img.exists():       # this very result is already there
+            self._copied(r)
+            return True
+        if not same and (dst_json.exists() or dst_img.exists()) and not self.ask(self.t("exists", name=stem)):
+            return True
         try:
             GAME_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.copy(r["json"], dst_json)
+            copy_file(r["json"], dst_json)
             src_png = Path(r["png"])
             if src_png.exists():
                 shutil.copy(src_png, dst_img)
@@ -2695,9 +2842,16 @@ class MainWindow(QWidget):
                 shutil.copy(self.src_path, dst_img)
         except OSError as e:
             self._log("error", self.t("write_fail", path=GAME_DIR, err=e.strerror or e))
-            return
+            return False
         self._log("info", self.t("copied", dir=GAME_DIR, a=dst_json.name, b=dst_img.name))
+        self._copied(r)
+        return True
+
+    def _copied(self, r):
+        r["game"] = True
+        self.not_copied = False
         self.btn_game.flash()
+        self.res_view.update()
 
     def save_as(self):
         r = self._sel()
@@ -2707,7 +2861,7 @@ class MainWindow(QWidget):
         f, _ = QFileDialog.getSaveFileName(self, self.t("save_as").title(), start, "JSON (*.json)")
         if f:
             try:
-                shutil.copy(r["json"], f)
+                copy_file(r["json"], f)
             except OSError as e:
                 self._log("error", self.t("write_fail", path=f, err=e.strerror or e))
                 return
@@ -2724,12 +2878,13 @@ class MainWindow(QWidget):
         files = []
         for r in self.rows:
             files += [Path(r["json"]), Path(r["png"])]
-        files.append(self.out_json.with_name(self.out_json.stem + ".analysis.png"))
+        if self.out_json and not self.rows[0].get("old"):
+            files.append(self.out_json.with_name(self.out_json.stem + ".analysis.png"))
         n = 0
         for f in files:
             if f.exists():
                 try:
-                    shutil.copy(f, Path(d) / f.name)
+                    copy_file(f, Path(d) / f.name)
                 except OSError as e:
                     self._log("error", self.t("write_fail", path=Path(d) / f.name, err=e.strerror or e))
                     return
@@ -2760,6 +2915,12 @@ class MainWindow(QWidget):
                 pass
 
     def closeEvent(self, e):
+        if self.not_copied and self._sel() and self.ask(self.t("ask_copy", n=self._sel()["layers"])) and not self.to_game():
+            e.ignore()          # could not be written: the reason is in the log, nothing is lost yet
+            return
+        self._stopped = True
+        self._recover_timer.stop()
+        self._poll_timer.stop()
         if self.running():
             self.proc.kill()
             try:

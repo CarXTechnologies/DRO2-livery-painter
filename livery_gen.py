@@ -14,7 +14,7 @@ usage:
 """
 from __future__ import annotations
 
-import argparse, json, math, sys, time
+import argparse, json, math, os, sys, time
 from pathlib import Path
 
 import numpy as np
@@ -209,6 +209,92 @@ def vram_check(force=False):
         _VRAM["low"] = False
         torch.cuda.empty_cache()
         _VRAM["log"]("video memory is free again - back to full speed")
+
+
+# -------------------------------------------------------- background mode and recovery points
+
+_BACKGROUND = {"on": False, "t": 0.0}
+CKPT_SECONDS = 10.0      # how often a recovery point is written while a stage is running
+
+
+def background_mode(log):
+    """Let other programs go first: lower CPU and graphics-card priority of this process, short pauses between steps."""
+    _BACKGROUND.update(on=True, t=time.perf_counter())
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32, gdi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("gdi32")
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        gdi.D3DKMTSetProcessSchedulingPriorityClass.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        me = k32.GetCurrentProcess()
+        cpu = k32.SetPriorityClass(me, 0x4000)                              # BELOW_NORMAL_PRIORITY_CLASS
+        gpu = gdi.D3DKMTSetProcessSchedulingPriorityClass(me, 1)             # D3DKMT_..._BELOW_NORMAL, 0 = success
+        log(f"background mode: processor {'ok' if cpu else 'not set'}, graphics card {'ok' if gpu == 0 else 'not set'}")
+    except Exception as e:
+        log(f"background mode: priorities not set ({e})")
+
+
+def breathe():
+    """Finish the queued graphics-card work and pause for a moment, so other programs' drawing gets in between."""
+    if not _BACKGROUND["on"]:
+        return
+    if DEV == "cuda":
+        torch.cuda.synchronize()
+    busy = time.perf_counter() - _BACKGROUND["t"]
+    if busy >= 0.01:
+        time.sleep(min(0.02, busy * 0.04))
+        _BACKGROUND["t"] = time.perf_counter()
+
+
+class Checkpoint:
+    """Recovery point of a run: a graphics driver reset kills the whole process, the window then starts it again
+    with --resume. `common` holds what every later stage needs (masks, layer counts...)."""
+
+    def __init__(self, path, log):
+        self.path, self.log, self.last, self.common = path, log, time.time(), {}
+
+    def due(self):
+        return bool(self.path) and time.time() - self.last >= CKPT_SECONDS
+
+    def save(self, stage, **state):
+        if not self.path:
+            return
+        self.last = time.time()
+        tmp = str(self.path) + ".tmp"
+        try:
+            torch.save({"stage": stage, **self.common, **state}, tmp)
+            os.replace(tmp, self.path)      # never leaves a half-written file behind
+        except OSError as e:
+            self.log(f"recovery point not written: {e}")
+
+    @staticmethod
+    def load(path, log):
+        try:
+            return torch.load(path, map_location="cpu", weights_only=True)
+        except FileNotFoundError:
+            log("resume: no recovery point yet - starting over")
+        except Exception as e:
+            log(f"resume: the recovery point can't be read ({type(e).__name__}) - starting over")
+        return None
+
+
+def pack_shapes(shapes):
+    return None if shapes is None else {"kind": shapes.kind.cpu(), **{k: v.detach().cpu() for k, v in shapes.named_parameters()}}
+
+
+def unpack_shapes(d):
+    if d is None:
+        return None
+    n = len(d["kind"])
+    one = np.ones(n)
+    s = Shapes(one, one, one, one, one, np.ones((n, 3)), one, kind=d["kind"].numpy())
+    with torch.no_grad():
+        for k, v in s.named_parameters():
+            v.copy_(d[k])
+    return s
 
 
 def vram_peak():
@@ -605,7 +691,7 @@ def render_tiled(shapes: Shapes, bg, box, size, soft=0.5, tile=TILE, kc=48):
 # ---------------------------------------------------------------- greedy
 
 @torch.no_grad()
-def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3, seed=0, log=print, ellipse_share=0.3, per_step=4, lows=(), outline=None, max_lines=None, no_line_zones=(), faces=(), start=None):
+def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3, seed=0, log=print, ellipse_share=0.3, per_step=4, lows=(), outline=None, max_lines=None, no_line_zones=(), faces=(), start=None, ck=None, part="", resume=None):
     """Batched greedy init on GPU (best of many random shapes, layer by layer). Returns numpy arrays of params."""
     g = torch.Generator(device=DEV).manual_seed(seed)
     # target: [h,w,3] (opaque, over bg) or list of (target_over_backdrop [h,w,3], backdrop rgb) pairs
@@ -694,9 +780,15 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
                     bc = torch.where(better[:, None], col, bc)
                     bo = torch.where(better, o.expand_as(gain), bo)
             gains.append(bg_); cols.append(bc); ops.append(bo)
+            breathe()
         return torch.cat(gains), torch.cat(cols), torch.cat(ops)
 
     placed, next_log = 0, 200
+    if resume is not None:
+        out = {k: [np.array(c, np.float32) for c in v] if k == "col" else list(v) for k, v in resume["out"].items()}
+        Cs = [c.to(DEV) for c in resume["canvas"]]
+        placed, next_log, n_lines = resume["placed"], resume["next_log"], resume["n_lines"]
+        g.set_state(resume["rng"])
     while placed < n_shapes:
         vram_check()
         err = (sum(((T - C) ** 2).sum(0) for T, C in zip(Ts, Cs)) * Wm).flatten()
@@ -780,6 +872,10 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
         placed += len(chosen)
         if line_k is not None:
             n_lines += int(is_line(P[5][torch.as_tensor(chosen, device=DEV)]).sum())
+        if ck is not None and ck.due():
+            ck.save("greedy", part=part, greedy=dict(
+                out={k: [[float(x) for x in c] for c in v] if k == "col" else list(v) for k, v in out.items()},
+                canvas=[C.cpu() for C in Cs], placed=placed, next_log=next_log, n_lines=n_lines, rng=g.get_state()))
         if placed >= next_log:
             next_log += 200
             e = float(sum((((T - C) ** 2).mean(0) * Wm).mean() for T, C in zip(Ts, Cs)) / len(Ts))
@@ -952,7 +1048,7 @@ def img_loss(shapes, bg, box, size, soft, T, W, masks=None, mask_at=None):
     return (((img - T) ** 2).mean(0) * W).mean()
 
 
-def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_res, lr=1.0, log=print, tag="", masks=None, coarse=False, mask_at=None):
+def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_res, lr=1.0, log=print, tag="", masks=None, coarse=False, mask_at=None, ck=None, resume=None):
     params = [
         {"params": [shapes.cx, shapes.cy], "lr": lr * canvas_px / 1400},
         {"params": [shapes.lrx, shapes.lry], "lr": 0.01 * lr},
@@ -983,7 +1079,11 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
                       F.interpolate(target_t[None, :, Y0:Y1, X0:X1], (h, w), mode="area")[0],
                       F.interpolate(wmap_t[None, None, Y0:Y1, X0:X1], (h, w), mode="area")[0, 0]))
     t0 = time.time()
-    for it in range(iters):
+    first = 0
+    if resume is not None:
+        opt.load_state_dict(resume["opt"]); sched.load_state_dict(resume["sched"])
+        first = resume["it"]
+    for it in range(first, iters):
         vram_check()
         prog = it / max(iters - 1, 1)
         soft = 1.0 - 0.6 * prog  # anneal edge softness 1.0 -> 0.4 px
@@ -992,9 +1092,15 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
         opt.zero_grad(set_to_none=True)
         r, Tfull, Wfull = levels[(0.5 if prog < 0.4 else 0.75 if prog < 0.8 else 1.0) if coarse else 1.0]  # coarse-to-fine
         loss = img_loss(shapes, bg, (0, 0, canvas_px, canvas_px), (r, r), soft, Tfull, Wfull, masks, mask_at)
-        for box, size, Tc, Wc in crops:
-            loss = loss + 0.5 * img_loss(shapes, bg, box, size, soft, Tc, Wc, masks, mask_at)
+        breathe()
         loss.backward()
+        loss = loss.detach()
+        breathe()
+        for box, size, Tc, Wc in crops:     # one by one (gradients add up): shorter portions of work, less video memory
+            part = 0.5 * img_loss(shapes, bg, box, size, soft, Tc, Wc, masks, mask_at)
+            part.backward()
+            loss = loss + part.detach()
+            breathe()
         opt.step(); sched.step()
         with torch.no_grad():
             shapes.lrx.clamp_(min=math.log(1.0)); shapes.lry.clamp_(min=math.log(1.0))
@@ -1009,6 +1115,9 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
                 masks.lrx.clamp_(min=math.log(2.0)); masks.lry.clamp_(min=math.log(2.0))
         if it % 100 == 0 or it == iters - 1:
             log(f"  joint{tag} {it:4d}/{iters}  loss {loss.item():.6f}  [{time.time() - t0:.0f}s]{vram_peak() if it % 500 == 0 else ''}")
+        if ck is not None and ck.due() and math.isfinite(loss.item()):
+            ck.save("joint" + tag, shapes=pack_shapes(shapes), masks=pack_shapes(masks), it=it + 1,
+                    opt=opt.state_dict(), sched=sched.state_dict())
     BANK["level"] = 0
     return shapes
 
@@ -1242,6 +1351,9 @@ def main(argv=None):
     ap.add_argument("--flat-colors", type=float, default=None, metavar="MERGE",
                     help="flat-colour mode: opaque layers in the picture's own palette; MERGE 0..100 = how strongly similar colours are merged")
     ap.add_argument("--stack-dump", help="file for periodic stack dumps (diagnosing a stuck run)")
+    ap.add_argument("--checkpoint", help="file for the recovery point (rewritten as the run goes on)")
+    ap.add_argument("--resume", action="store_true", help="continue from the --checkpoint file (same other options!)")
+    ap.add_argument("--no-background", action="store_true", help="full speed: don't yield to other programs")
     ap.add_argument("--device", choices=("auto", "cpu"), default="auto", help="cpu = ignore the graphics card")
     args = ap.parse_args(argv)
     global DEV
@@ -1249,11 +1361,18 @@ def main(argv=None):
         DEV = "cpu"
     if args.stack_dump:   # every 3 minutes write where the program currently is (cheap; shows the spot if it hangs)
         import faulthandler
-        dump = open(args.stack_dump, "w", encoding="utf-8")
+        dump = open(args.stack_dump, "a" if args.resume else "w", encoding="utf-8")
         faulthandler.enable(file=dump)   # a hard crash (driver / access violation) also writes where it happened
         faulthandler.dump_traceback_later(180, repeat=True, file=dump)
     log = lambda m: print(m, flush=True)
     t0 = time.time()
+    if not args.no_background:
+        background_mode(log)
+    ck = Checkpoint(args.checkpoint, log)
+    R = Checkpoint.load(args.checkpoint, log) if args.resume and args.checkpoint else None
+    stage = R["stage"] if R else None       # None | greedy | joint#1 | joint#2 | analyze
+    if R:
+        log(f"resumed from the recovery point: {stage}")
     if DEV == "cpu":   # no usable graphics card: never run the GPU presets here (hours) - cap them to the CPU preset
         changed = [k for k, v in CPU_LIGHT.items() if getattr(args, k) > v]
         for k in changed:
@@ -1319,10 +1438,13 @@ def main(argv=None):
         vram_check(force=True)
 
     masks, n_base = None, None
-    if n_masks:   # masks first: shapes may then paint straight across holes, the masks cut them out
+    if R:
+        masks, n_shapes = unpack_shapes(R["masks"]), R["n_shapes"]
+    elif n_masks:   # masks first: shapes may then paint straight across holes, the masks cut them out
         log(f"holes / notches: {100 * hole.mean():.1f}% of the canvas")
         masks = place_masks(None, alpha, wmap, P, n_masks - n_post, hole=hole, damage=args.mask_damage, min_gain=4.0, log=log)
         n_shapes = args.layers - (len(masks) if masks is not None else 0) - n_post
+    ck.common = {"masks": pack_shapes(masks), "n_shapes": n_shapes}
     wmap_g = masked_weights(wmap, masks, P)
 
     n0 = int(n_shapes * args.overshoot)
@@ -1338,75 +1460,100 @@ def main(argv=None):
         log(f"outline lines: {'found' if outline is not None else 'none found'}; greedy raster {gres}")
     gk = dict(res=gres, batch=args.greedy_batch, rounds=args.greedy_rounds, seed=args.seed, log=log, ellipse_share=share,
               lows=lows, outline=outline, no_line_zones=faces if args.no_lines_in_zones else (), faces=faces)
-    if masks is None:
-        p = greedy(greedy_target, wg / wg.mean(), bg, n0, P, max_lines=int(args.max_line_share * args.layers), **gk)
+    nb = int(n0 * args.mask_base) if masks is not None else 0
+    if stage in (None, "greedy"):
+        Rg = {R["part"]: R["greedy"]} if stage == "greedy" else {}
+        if masks is None:
+            p = greedy(greedy_target, wg / wg.mean(), bg, n0, P, max_lines=int(args.max_line_share * args.layers),
+                       ck=ck, part="all", resume=Rg.get("all"), **gk)
+        else:
+            # base layers paint the silhouette straight across the holes (free there), then the masks cut the holes,
+            # then the detail layers go on top of the masks (they are not cut, so they also repair mask edges)
+            log(f"  base layers under the masks: {nb}")
+            as_lists = lambda d: {k: v.tolist() for k, v in d.items()}
+            if "detail" in Rg:
+                pb = {k: np.array(v) for k, v in R["base"].items()}
+            else:
+                pb = greedy(greedy_target, wg / wg.mean(), bg, nb, P, max_lines=0, ck=ck, part="base", resume=Rg.get("base"), **gk)
+            ck.common["base"] = as_lists(pb)
+            with torch.no_grad():
+                Pb, Tb = render_stack(Shapes(**pb), masks, None, (0, 0, P, P), (gres, gres), 0.5)
+            start = [Pb + Tb[None] * torch.as_tensor(b_, device=DEV, dtype=torch.float32)[:, None, None] for _, b_ in greedy_target]
+            wd = (wmap * (1 + (args.spill_penalty - 1) * (alpha < 0.5))).astype(np.float32)
+            pd = greedy(greedy_target, wd / wd.mean(), bg, n0 - nb, P, max_lines=int(args.max_line_share * args.layers), start=start,
+                        ck=ck, part="detail", resume=Rg.get("detail"), **gk)
+            p = {k: np.concatenate([np.asarray(pb[k]), np.asarray(pd[k])]) for k in pb}
+            ck.common.pop("base")
+        shapes = Shapes(**p)
     else:
-        # base layers paint the silhouette straight across the holes (free there), then the masks cut the holes,
-        # then the detail layers go on top of the masks (they are not cut, so they also repair mask edges)
-        nb = int(n0 * args.mask_base)
-        log(f"  base layers under the masks: {nb}")
-        pb = greedy(greedy_target, wg / wg.mean(), bg, nb, P, max_lines=0, **gk)
-        with torch.no_grad():
-            Pb, Tb = render_stack(Shapes(**pb), masks, None, (0, 0, P, P), (gres, gres), 0.5)
-        start = [Pb + Tb[None] * torch.as_tensor(b_, device=DEV, dtype=torch.float32)[:, None, None] for _, b_ in greedy_target]
-        wd = (wmap * (1 + (args.spill_penalty - 1) * (alpha < 0.5))).astype(np.float32)
-        pd = greedy(greedy_target, wd / wd.mean(), bg, n0 - nb, P, max_lines=int(args.max_line_share * args.layers), start=start, **gk)
-        p = {k: np.concatenate([np.asarray(pb[k]), np.asarray(pd[k])]) for k in pb}
-        n_base = nb
-
-    shapes = Shapes(**p)
-    joint_opt(shapes, target_t, wmap_t, opt_bg, P, faces, args.iters, args.res, 384, log=log, tag="#1", masks=masks, mask_at=n_base)
-    js = to_json_shapes(shapes)
-    if n_base is not None:
-        for i, sh in enumerate(js):
-            sh["_b"] = i < n_base
-    js, nconv = ellipses_in_low_zones(js, lows, P, faces)
-    if nconv:
-        log(f"  {nconv} rectangles/triangles inside low-detail zones -> ellipses")
-    post = []
-    if n_post:   # clean-up masks on top of everything: erase paint that still covers holes / spills past the outline;
-        # placed before the final prune, so the reserve they don't use goes back to the paint layers
-        stack = js[:n_base] + masks_to_json(masks) + js[n_base:] if masks is not None else js
-        with torch.no_grad():
-            _, Trp = render_json(stack, (0, 0, P, P), (256, 256), 0.4)
-        pm = place_masks(None, alpha, wmap, P, n_post, damage=args.mask_damage * 2, min_gain=4.0, log=log, painted_tr=Trp)
-        post = masks_to_json(pm) if pm is not None else []
-        n_shapes += n_post - len(post)
-    if len(js) > n_shapes:
-        js = prune(js, prune_target, masked_weights(wmap, masks, P, alpha=alpha), prune_bg, P, n_shapes, log=log)
-        if n_base is not None:
-            n_base = sum(1 for sh in js if sh.get("_b"))
-        shapes = Shapes(**from_json_shapes(js))
-        joint_opt(shapes, target_t, wmap_t, opt_bg, P, faces, args.iters // 3, args.res, 384, lr=0.5, log=log, tag="#2", masks=masks, mask_at=n_base)
+        shapes = unpack_shapes(R.get("shapes"))
+    if stage in (None, "greedy", "joint#1"):
+        n_base = nb if masks is not None else None
+        joint_opt(shapes, target_t, wmap_t, opt_bg, P, faces, args.iters, args.res, 384, log=log, tag="#1", masks=masks, mask_at=n_base,
+                  ck=ck, resume=R if stage == "joint#1" else None)
+    again = False
+    if stage == "joint#2":
+        n_base, post, again = R["n_base"], R["post"], True
+    elif stage == "analyze":       # the main result is already saved, only the smaller variants are left
+        js, post = R["js"], R["post"]
+    else:
         js = to_json_shapes(shapes)
-    for sh in js:
-        sh.pop("_b", None)
-    mjs = []
-    if masks is not None:
-        mjs = masks_to_json(masks)
-        js = js[:n_base] + mjs + js[n_base:]      # base layers, masks, detail layers (game: a mask erases only what is below)
-    if post:
-        js = js + post
-        mjs = mjs + post
-
-    bgshape = {"type": 1, "data": [0, 0, P, P], "color": [int(round(v * 255)) for v in bg] + [0], "score": 0}
+        if n_base is not None:
+            for i, sh in enumerate(js):
+                sh["_b"] = i < n_base
+        js, nconv = ellipses_in_low_zones(js, lows, P, faces)
+        if nconv:
+            log(f"  {nconv} rectangles/triangles inside low-detail zones -> ellipses")
+        post = []
+        if n_post:   # clean-up masks on top of everything: erase paint that still covers holes / spills past the outline;
+            # placed before the final prune, so the reserve they don't use goes back to the paint layers
+            stack = js[:n_base] + masks_to_json(masks) + js[n_base:] if masks is not None else js
+            with torch.no_grad():
+                _, Trp = render_json(stack, (0, 0, P, P), (256, 256), 0.4)
+            pm = place_masks(None, alpha, wmap, P, n_post, damage=args.mask_damage * 2, min_gain=4.0, log=log, painted_tr=Trp)
+            post = masks_to_json(pm) if pm is not None else []
+            n_shapes += n_post - len(post)
+        if len(js) > n_shapes:
+            js = prune(js, prune_target, masked_weights(wmap, masks, P, alpha=alpha), prune_bg, P, n_shapes, log=log)
+            if n_base is not None:
+                n_base = sum(1 for sh in js if sh.get("_b"))
+            shapes = Shapes(**from_json_shapes(js))
+            again = True
+    if again:
+        ck.common.update(n_base=n_base, post=post)
+        joint_opt(shapes, target_t, wmap_t, opt_bg, P, faces, args.iters // 3, args.res, 384, lr=0.5, log=log, tag="#2", masks=masks, mask_at=n_base,
+                  ck=ck, resume=R if stage == "joint#2" else None)
+        js = to_json_shapes(shapes)
     out = Path(args.output or Path(args.source).with_suffix(f".gen{args.layers}.json"))
-    out.write_text(json.dumps({"shapes": [bgshape] + js}, indent=2), encoding="utf-8")
     pbg = [float(v) / 255 for v in args.preview_bg.split(",")]
-    img = render_np(js, pbg, P, P)
-    Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(out.with_suffix(".png"))
-    sc = score_transparent(js, straight_orig, alpha, faces, P, lows=lows)
-    log(f"saved {out}  layers={len(js)} (shapes {len(js) - len(mjs)} + masks {len(mjs)})  PSNR(black+white backdrop) all {sc['all']:.2f} / object {sc['object']:.2f}"
-        + (f" / face {sc['face']:.2f}" if 'face' in sc else "") + f" / contours {sc['contours'] * 100:.1f}% / spill {sc['spill'] * 100:.1f}%  [{time.time() - t0:.0f}s]")
+    if stage != "analyze":
+        for sh in js:
+            sh.pop("_b", None)
+        mjs = []
+        if masks is not None:
+            mjs = masks_to_json(masks)
+            js = js[:n_base] + mjs + js[n_base:]      # base layers, masks, detail layers (game: a mask erases only what is below)
+        if post:
+            js = js + post
+            mjs = mjs + post
+
+        bgshape = {"type": 1, "data": [0, 0, P, P], "color": [int(round(v * 255)) for v in bg] + [0], "score": 0}
+        out.write_text(json.dumps({"shapes": [bgshape] + js}, indent=2), encoding="utf-8")
+        img = render_np(js, pbg, P, P)
+        Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)).save(out.with_suffix(".png"))
+        sc = score_transparent(js, straight_orig, alpha, faces, P, lows=lows)
+        log(f"saved {out}  layers={len(js)} (shapes {len(js) - len(mjs)} + masks {len(mjs)})  PSNR(black+white backdrop) all {sc['all']:.2f} / object {sc['object']:.2f}"
+            + (f" / face {sc['face']:.2f}" if 'face' in sc else "") + f" / contours {sc['contours'] * 100:.1f}% / spill {sc['spill'] * 100:.1f}%  [{time.time() - t0:.0f}s]")
     if args.analyze:
         levels = [int(v) for v in args.analyze.split(",") if v.strip()]
+        ck.common = {"masks": None, "n_shapes": n_shapes, "js": js, "post": post}
         analyze(js, levels, args.analyze_tol, out,
                 (straight_orig, alpha, faces, P, wmap, target_t, wmap_t, prune_target, prune_bg, args.res, pbg, lows), log=log,
-                n_top=len(post))
+                n_top=len(post), ck=ck, resume=R if stage == "analyze" else None)
         log(f"total {time.time() - t0:.0f}s")
 
 
-def analyze(js, levels, tol, out, ctx, log=print, n_top=0):
+def analyze(js, levels, tol, out, ctx, log=print, n_top=0, ck=None, resume=None):
     """Quality vs layer count: prune the finished livery step by step (+ short re-optimisation).
     n_top: clean-up masks at the very end of js - they stay on top of every pruned variant."""
     straight, alpha, faces, P, wmap, target_t, wmap_t, prune_target, prune_bg, res, pbg, lows = ctx
@@ -1420,7 +1567,18 @@ def analyze(js, levels, tol, out, ctx, log=print, n_top=0):
         sh_["_b"] = i < at
     msh = Shapes(**from_json_shapes(mks)) if mks else None
     wpr = masked_weights(wmap, msh, P, alpha=alpha)
-    for n in sorted([l for l in levels if l < rows[0][0]], reverse=True):
+    if resume is not None:
+        rows += [tuple(r) for r in resume["rows"]]
+        if resume["cur"] is not None:       # masks are polished together with every variant: keep them too
+            cur, msh = resume["cur"], unpack_shapes(resume["msh"])
+    done = {n for n, _, _ in rows}
+
+    def remember():
+        if ck is not None:
+            ck.save("analyze", rows=[(n, {k: float(v) for k, v in sc.items()}, j) for n, sc, j in rows[1:]],
+                    cur=cur if len(rows) > 1 else None, msh=pack_shapes(msh))
+    remember()
+    for n in sorted([l for l in levels if l < rows[0][0] and l not in done], reverse=True):
         cur = prune(cur, prune_target, wpr, prune_bg, P, max(1, n - len(mks) - len(top)), log=lambda m: None)
         nb = sum(1 for sh_ in cur if sh_.get("_b"))
         sh = Shapes(**from_json_shapes(cur))
@@ -1432,6 +1590,7 @@ def analyze(js, levels, tol, out, ctx, log=print, n_top=0):
         clean = [{k: v for k, v in sh_.items() if k != "_b"} for sh_ in cur]
         full = clean[:nb] + (masks_to_json(msh) if msh is not None else []) + clean[nb:] + top
         rows.append((n, score_transparent(full, straight, alpha, faces, P, lows=lows), full))
+        remember()
     key = "face" if faces else "object"
     log("")
     log(f"  {'layers':>6} | {'object dB':>9} | {'contours':>8} | {'face dB':>7} | {'spill':>5}")
