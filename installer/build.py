@@ -127,12 +127,41 @@ def find_iscc():
     raise SystemExit("Inno Setup 6 (ISCC.exe) not found")
 
 
+# who made the engine and what it is: shown in the file's properties, antiviruses distrust nameless programs
+ENGINE_INFO = """using System.Reflection;
+[assembly: AssemblyTitle("DRO2 Livery Painter - generator engine")]
+[assembly: AssemblyDescription("Turns a picture into sticker layers for CarX Drift Racing Online 2. Started by DRO2 Livery Painter.")]
+[assembly: AssemblyProduct("DRO2 Livery Painter")]
+[assembly: AssemblyCompany("CarX Technologies")]
+[assembly: AssemblyCopyright("Copyright (c) CarX Technologies, MIT License")]
+[assembly: AssemblyVersion("%s.0")]
+[assembly: AssemblyFileVersion("%s.0")]
+"""
+ENGINE_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="%s.0" name="CarX.DRO2LiveryPainter.Engine" type="win32"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
+    <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+  </requestedPrivileges></security></trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
+    <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+  </application></compatibility>
+</assembly>
+"""
+
+
 def engine(out=ROOT / "engine" / "bin"):
     """Compile the fast processor engine with the C# compiler that comes with every Windows (.NET Framework 4)."""
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     out.mkdir(parents=True, exist_ok=True)
+    tmp = BUILD / "engine"
+    tmp.mkdir(parents=True, exist_ok=True)
+    ver = app_version()
+    (tmp / "Info.cs").write_text(ENGINE_INFO % (ver, ver), encoding="utf-8")
+    (tmp / "engine.manifest").write_text(ENGINE_MANIFEST % ver, encoding="utf-8")
     subprocess.run([str(csc), "-nologo", "-optimize+", "-unsafe", "-platform:x64", "-target:exe", "-warnaserror+",
-                    f"-out:{out / 'LiveryEngine.exe'}", str(ROOT / "engine" / "LiveryEngine.cs")], check=True)
+                    f"-win32icon:{ROOT / 'assets' / 'icons' / 'app.ico'}", f"-win32manifest:{tmp / 'engine.manifest'}",
+                    f"-out:{out / 'LiveryEngine.exe'}", str(ROOT / "engine" / "LiveryEngine.cs"), str(tmp / "Info.cs")], check=True)
     subprocess.run([str(out / "LiveryEngine.exe")], check=True)      # prints its version: it starts
 
 
