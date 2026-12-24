@@ -43,9 +43,11 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
 3. For the best quality, mark **zones** with the tools left of the source:
    - quality zone - faces and important small details get more layers;
    - low-detail zone (dotted) - areas that need no detail - smoke, background segments, etc.
+   - cut-out zone (scissors) - removes a part of the picture: it becomes transparent and takes no layers. The file itself
+     is not changed. By default it is a lasso: click point by point, then click the first point or double-click to close it.
 
    Drag to draw a zone - a strength slider appears on it. Right-click a zone button in tools to pick the shape
-   (ellipse / rectangle); right-click a zone or press Delete to remove it.
+   (ellipse / rectangle, and lasso for the cut-out zone); right-click a zone or press Delete to remove it.
    For pictures with flat fills (logos, mascots, cel-shading) turn on **"FLAT COLORS"** at the bottom of the source:
    every layer takes exactly one of the picture's colors, no in-between shades or halos. The slider merges similar
    shades, and the source shows right away how the picture will be simplified.
@@ -114,9 +116,12 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
    (обычно 900; лимит игры - 3000 слоев на машину). Рекомендуется пресет "Баланс".
 3. Для лучшего качества отметьте **зоны** инструментами слева от исходника:
    - зона качества - лица и важные мелкие детали, туда уйдет больше слоев;
-   - зона экономии (с точками) - то, что можно не детализировать: дым, участки фона и т. п.
+   - зона экономии (с точками) - то, что можно не детализировать: дым, участки фона и т. п.;
+   - зона отрезания (ножницы) - убирает часть картинки: она станет прозрачной и не займет слоев. Сам файл не меняется.
+     По умолчанию это лассо: ставьте точки кликами, затем щелкните по первой точке или дважды в любом месте, чтобы замкнуть.
 
-   Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны на панели инструментов - форма (эллипс / прямоугольник),
+   Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны на панели инструментов - форма (эллипс / прямоугольник,
+   для зоны отрезания еще и лассо),
    правый клик по зоне или Delete - удалить.
    Для картинок с плоскими заливками (логотипы, маскоты, cel-shading) включите **"ПЛОСКИЕ ЦВЕТА"** внизу исходника:
    каждый слой возьмет ровно один из цветов картинки, без промежуточных оттенков и ореолов. Ползунок сводит похожие

@@ -3,7 +3,7 @@ DRO2 Livery Painter - the program window (Qt / PySide6) for livery_gen.py.
 
 Frameless game-styled window built from the designer's mock-ups (1920x1040 design units, the whole UI scales
 with the window like a game HUD). Features: synced zoom / pan of the
-two previews, Space = temporary hand, quality / low-detail zones, time estimate that learns from previous runs,
+two previews, Space = temporary hand, quality / low-detail / cut-out zones, time estimate that learns from previous runs,
 early result before the analysis, layer-count table, copy to the game's Generated_Stickers folder, low video
 memory warning. UI language: English / Russian.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import os
 import queue
 import re
@@ -28,7 +29,7 @@ from PIL import Image
 import flat_palette as fpal
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QIcon, QImage,
-                           QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF)
+                           QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFileDialog, QMenu, QMessageBox,
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
@@ -102,6 +103,7 @@ C_LOG = QColor("#919da9")
 C_DIM = QColor("#757e87")
 C_WARN = QColor("#ffe600")
 C_ERROR = QColor("#ff4a4a")
+C_CUT = QColor("#ff8a5c")
 C_DISABLED_BG = QColor(183, 194, 205, 51)
 
 STRINGS = {
@@ -143,6 +145,11 @@ STRINGS = {
         "tip_lo": "Low-detail zone - areas that may be simplified, frees layers for the rest.\n"
                   "Click a zone to select and drag it, right-click or Delete removes it.\n"
                   "Right-click this button: ellipse or rectangle.",
+        "tip_cut": "Cut-out zone - everything inside becomes transparent and gets no layers. The picture file is not changed.\n"
+                   "Click a zone to select and drag it, right-click or Delete removes it.\n"
+                   "Right-click this button: ellipse, rectangle or lasso.\n"
+                   "Lasso: click point by point, close it with a click on the first point or a double-click, Esc - cancel.",
+        "cut_label": "Cut out", "cut_all": "Everything is cut out - there is nothing to paint",
         "tip_clear": "Remove all zones",
         "tip_bg": "Preview background colour - pick the colour of the car",
         "tip_path": "Choose another picture (or drop a file here)",
@@ -232,6 +239,11 @@ STRINGS = {
         "tip_lo": "Зона экономии - что можно не детализировать, освобождает слои для остального.\n"
                   "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
                   "ПКМ по этой кнопке - эллипс или прямоугольник.",
+        "tip_cut": "Зона отрезания - все внутри станет прозрачным, слои туда не уйдут. Файл картинки не меняется.\n"
+                   "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
+                   "ПКМ по этой кнопке - эллипс, прямоугольник или лассо.\n"
+                   "Лассо: ставьте точки кликами, замкните кликом по первой точке или двойным кликом, Esc - отмена.",
+        "cut_label": "Отрезано", "cut_all": "Отрезана вся картинка - рисовать нечего",
         "tip_clear": "Удалить все зоны",
         "tip_bg": "Цвет фона превью - подберите под цвет машины",
         "tip_path": "Выбрать другую картинку (или перетащите файл сюда)",
@@ -839,25 +851,74 @@ class ToolButton(Hoverable):
             p.drawPixmap(QPointF(self.width() - c, self.height() - c), icon("Tool_Dropdown.svg", col, c, c, self.dpr()))
 
 
+def zone_icon(kind, shape):
+    base = {"hi": "Tool_Quality", "lo": "Tool_LowPriority", "cut": "Tool_Cut"}[kind]
+    return base + {"ellipse": "", "rect": "_sqr", "lasso": "_lasso"}[shape] + ".svg"
+
+
+def zone_limit(v):
+    """Zones may stick out of the picture, but not too far."""
+    return max(-CANVAS // 2, min(CANVAS * 3 // 2, int(round(v))))
+
+
+def touches_canvas(r):
+    return r[0] < CANVAS and r[2] > 0 and r[1] < CANVAS and r[3] > 0
+
+
+def zone_path(z):
+    """Outline of a zone in canvas coordinates (0..CANVAS)."""
+    path = QPainterPath()
+    x0, y0, x1, y1 = z["r"]
+    if z["shape"] == "lasso":
+        path.addPolygon(QPolygonF([QPointF(*q) for q in z["pts"]]))
+        path.closeSubpath()
+        path.setFillRule(Qt.FillRule.WindingFill)      # a self-crossing lasso has no holes
+    elif z["shape"] == "ellipse":
+        path.addEllipse(QRectF(x0, y0, x1 - x0, y1 - y0))
+    else:
+        path.addRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+    return path
+
+
+def cut_out(im, zones):
+    """Square RGBA picture with the insides of the cut-out zones made transparent (smooth edges)."""
+    cuts = [z for z in zones if z["kind"] == "cut"]
+    if not cuts:
+        return im
+    n = im.size[0]
+    m = QImage(n, n, QImage.Format.Format_Grayscale8)
+    m.fill(0)
+    p = QPainter(m)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(n / CANVAS, n / CANVAS)
+    for z in cuts:
+        p.fillPath(zone_path(z), QColor(255, 255, 255))
+    p.end()
+    mask = np.frombuffer(m.constBits(), np.uint8).reshape(n, m.bytesPerLine())[:, :n]
+    a = np.asarray(im.getchannel("A"), np.uint16)
+    out = im.copy()
+    out.putalpha(Image.fromarray(((a * (255 - mask.astype(np.uint16)) + 127) // 255).astype(np.uint8)))
+    return out
+
+
 class ShapeFlyout(QWidget):
-    """Right-click menu of a zone tool: two icons, ellipse / rectangle."""
+    """Right-click menu of a zone tool: ellipse / rectangle, for the cut-out tool also the lasso."""
     def __init__(self, main, kind):
         super().__init__(None, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.main, self.kind, self.hot = main, kind, -1
         self.setMouseTracking(True)
-        self.setFixedSize(px(37), px(70))
+        self.setFixedSize(px(37), px(8 + 31 * len(self._names())))
 
     def _names(self):
-        base = "Tool_Quality" if self.kind == "hi" else "Tool_LowPriority"
-        return [(base + ".svg", "ellipse"), (base + "_sqr.svg", "rect")]
+        return [(zone_icon(self.kind, s), s) for s in ("ellipse", "rect") + (("lasso",) if self.kind == "cut" else ())]
 
     def _cell(self, i):
         return QRectF(px(5), px(5) + i * px(31), px(27), px(27))
 
     def mouseMoveEvent(self, e):
-        hot = next((i for i in range(2) if self._cell(i).adjusted(-3, -3, 3, 3).contains(e.position())), -1)
+        hot = next((i for i in range(len(self._names())) if self._cell(i).adjusted(-3, -3, 3, 3).contains(e.position())), -1)
         if hot != self.hot:
             self.hot = hot
             self.update()
@@ -1336,6 +1397,8 @@ class SourceView(ImageView):
         self.setAcceptDrops(True)
         self.drag_over = False
         self.draw_rect = None
+        self.lasso = None             # points of the lasso being drawn (canvas coordinates)
+        self.lasso_pos = None         # mouse position: the line that follows the cursor
         self.hover = False
         self.bg_btn = BgButton(self)
         self.bg_btn.clicked.connect(main.pick_bg)
@@ -1366,7 +1429,7 @@ class SourceView(ImageView):
 
     def update_popup(self):
         z = self.main.zones[self.main.sel] if self.main.sel is not None else None
-        if z is None or self.main.running() or (self.press and self.press[0] == "move"):
+        if z is None or z["kind"] == "cut" or self.main.running() or (self.press and self.press[0] == "move"):
             self.popup.hide()
             return
         r = self.map_rect(z["r"])
@@ -1386,20 +1449,40 @@ class SourceView(ImageView):
         hits = []
         for i, z in enumerate(self.main.zones):
             x0, y0, x1, y1 = z["r"]
-            if z["shape"] == "ellipse":
-                a, b = (x1 - x0) / 2 or 1, (y1 - y0) / 2 or 1
-                inside = ((x - (x0 + x1) / 2) / a) ** 2 + ((y - (y0 + y1) / 2) / b) ** 2 <= 1
-            else:
-                inside = x0 <= x <= x1 and y0 <= y <= y1
-            if inside:
+            if zone_path(z).contains(QPointF(x, y)):
                 hits.append(((x1 - x0) * (y1 - y0), i))
         return min(hits)[1] if hits else None
+
+    # ---- lasso
+    def _at_first_point(self, pos):
+        if not self.lasso or len(self.lasso) < 3:
+            return False
+        d = self.to_screen(*self.lasso[0]) - pos
+        return math.hypot(d.x(), d.y()) <= pf(10)
+
+    def lasso_cancel(self):
+        self.lasso = self.lasso_pos = None
+        self.update()
+
+    def lasso_close(self):
+        pts, self.lasso, self.lasso_pos = self.lasso, None, None
+        self.update()
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        r = [min(xs), min(ys), max(xs), max(ys)]
+        if len(pts) >= 3 and r[2] - r[0] >= 4 and r[3] - r[1] >= 4 and touches_canvas(r):
+            self.main.add_zone(r, pts)
+
+    def _canvas_point(self, pos):
+        x, y = self.to_canvas(pos)
+        return [zone_limit(x), zone_limit(y)]
 
     def _cursor(self, pos):
         if not self.main.has_image():
             self.setCursor(Qt.CursorShape.PointingHandCursor if not self.main.running() else Qt.CursorShape.ArrowCursor)
         elif self.main.tool_now() == "pan":
             self.setCursor(Qt.CursorShape.ClosedHandCursor if (self.press and self.press[0] == "pan") else Qt.CursorShape.OpenHandCursor)
+        elif self.lasso:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if self._at_first_point(pos) else Qt.CursorShape.CrossCursor)
         elif not self.main.running() and self.zone_at(pos) is not None:
             self.setCursor(Qt.CursorShape.SizeAllCursor)
         else:
@@ -1424,7 +1507,7 @@ class SourceView(ImageView):
             self.press = ("pan", pos, list(self.vs.c), None, False)
             return
         if e.button() == Qt.MouseButton.RightButton:
-            if not busy:
+            if not busy and not self.lasso:
                 hit = self.zone_at(pos)
                 if hit is not None:
                     self.main.delete_zone(hit)
@@ -1435,10 +1518,20 @@ class SourceView(ImageView):
         tool = self.main.tool_now()
         if tool == "pan":
             self.press = ("pan", pos, list(self.vs.c), hit, False)
+        elif self.lasso:                      # next point (existing zones under the cursor don't matter)
+            if self._at_first_point(pos):
+                self.lasso_close()
+            else:
+                self.lasso.append(self._canvas_point(pos))
+                self.update()
         elif hit is not None:
             self.main.select_zone(hit)
             self.press = ("move", self.to_canvas(pos), list(self.main.zones[hit]["r"]), hit, False)
             self.popup.hide()
+        elif self.main.zone_shape.get(tool) == "lasso":
+            self.main.select_zone(None)
+            self.lasso, self.lasso_pos = [self._canvas_point(pos)], pos
+            self.update()
         else:
             self.main.select_zone(None)
             self.press = ("draw", pos)
@@ -1448,6 +1541,9 @@ class SourceView(ImageView):
     def mouseMoveEvent(self, e):
         pos = e.position()
         pr = self.press
+        if self.lasso:
+            self.lasso_pos = pos
+            self.update()
         if pr is None:
             self._cursor(pos)
             return
@@ -1462,7 +1558,12 @@ class SourceView(ImageView):
             mx, my = (x0 + x1) / 2, (y0 + y1) / 2
             dx = min(max(cx - pr[1][0], -mx), CANVAS - mx)
             dy = min(max(cy - pr[1][1], -my), CANVAS - my)
-            self.main.zones[pr[3]]["r"] = [int(round(x0 + dx)), int(round(y0 + dy)), int(round(x1 + dx)), int(round(y1 + dy))]
+            z = self.main.zones[pr[3]]
+            new = [int(round(x0 + dx)), int(round(y0 + dy)), int(round(x1 + dx)), int(round(y1 + dy))]
+            if z["shape"] == "lasso":
+                sx, sy = new[0] - z["r"][0], new[1] - z["r"][1]
+                z["pts"] = [[q[0] + sx, q[1] + sy] for q in z["pts"]]
+            z["r"] = new
             self.update()
         elif pr[0] == "draw":
             self.draw_rect = QRectF(pr[1], pos).normalized()
@@ -1474,17 +1575,18 @@ class SourceView(ImageView):
         if pr is None:
             return
         if pr[0] == "pan":
-            if not pr[4] and e.button() == Qt.MouseButton.LeftButton and not self.main.running():
+            if not pr[4] and e.button() == Qt.MouseButton.LeftButton and not self.main.running() and not self.lasso:
                 self.main.select_zone(pr[3])
         elif pr[0] == "move":
             self.update_popup()
+            if self.main.zones[pr[3]]["kind"] == "cut":
+                self.main.cuts_changed()
         elif pr[0] == "draw":
             r, self.draw_rect = self.draw_rect, None
             if r is not None and r.width() >= 6 and r.height() >= 6:
                 a, b = self.to_canvas(r.topLeft()), self.to_canvas(r.bottomRight())
-                cl = lambda v: max(-CANVAS // 2, min(CANVAS * 3 // 2, int(round(v))))   # may stick out of the picture
-                z = [cl(a[0]), cl(a[1]), cl(b[0]), cl(b[1])]
-                if z[0] < CANVAS and z[2] > 0 and z[1] < CANVAS and z[3] > 0:      # but must touch it
+                z = [zone_limit(v) for v in (*a, *b)]
+                if touches_canvas(z):
                     self.main.add_zone(z)
             self.update()
         self._cursor(pos)
@@ -1492,6 +1594,9 @@ class SourceView(ImageView):
     def mouseDoubleClickEvent(self, e):
         if self.main.has_image() and self.main.tool_now() == "pan":
             self.reset_view()
+        elif self.lasso and e.button() == Qt.MouseButton.LeftButton and len(self.lasso) >= 3:
+            self.lasso_close()
+            self._cursor(e.position())
 
     # ---- drag and drop
     def _drop_path(self, e):
@@ -1529,7 +1634,16 @@ class SourceView(ImageView):
         has = m.has_image()
         if has:
             p.fillRect(self.rect(), m.bg)
+            cuts = [self.canvas_to_screen().map(zone_path(z)) for z in m.zones if z["kind"] == "cut"]
+            p.save()
+            if cuts:                  # cut-out places show the background, like the transparent parts of the picture
+                keep = QPainterPath()
+                keep.addRect(QRectF(self.rect()))
+                for c in cuts:
+                    keep = keep.subtracted(c)
+                p.setClipPath(keep)
             self.draw_image(p, m.flat_pix if (m.flat_on and m.flat_pix is not None) else m.src_pix)
+            p.restore()
             self._draw_zones(p)
         else:
             p.fillRect(self.rect(), QColor("#2b2c2d") if (self.hover and not m.running()) else C_PANEL)
@@ -1547,15 +1661,19 @@ class SourceView(ImageView):
             p.drawRect(QRectF(self.rect()).adjusted(pf(2), pf(2), -pf(2), -pf(2)))
         self.draw_title(p, "source", has)
 
+    def canvas_to_screen(self):
+        o, s = self.to_screen(0, 0), self.scale()
+        return QTransform(s, 0, 0, s, o.x(), o.y())
+
     def _draw_zones(self, p):
         m = self.main
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         lows = QPainterPath()
         shapes = []
+        tr = self.canvas_to_screen()
         for i, z in enumerate(m.zones):
             r = self.map_rect(z["r"])
-            path = QPainterPath()
-            (path.addEllipse if z["shape"] == "ellipse" else path.addRect)(r)
+            path = tr.map(zone_path(z))
             shapes.append((i, z, r, path))
             if z["kind"] == "lo":
                 lows.addPath(path)
@@ -1564,11 +1682,11 @@ class SourceView(ImageView):
             p.setBrushOrigin(0, 0)
             p.fillPath(lows, self.dots)
             p.restore()
-        n = {"hi": 0, "lo": 0}
+        n = {"hi": 0, "lo": 0, "cut": 0}
         for i, z, r, path in shapes:
             n[z["kind"]] += 1
             sel = i == m.sel
-            col = C_LIME if z["kind"] == "hi" else QColor("#e6ebf0")
+            col = {"hi": C_LIME, "cut": C_CUT}.get(z["kind"], QColor("#e6ebf0"))
             if sel:
                 pen = QPen(C_LIME, pf(4))
                 pen.setDashPattern([2, 2])
@@ -1580,16 +1698,30 @@ class SourceView(ImageView):
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPath(path)
-            label = f"{n[z['kind']]} - {z['st']}%"
+            label = m.t("cut_label") if z["kind"] == "cut" else f"{n[z['kind']]} - {z['st']}%"
             draw_text(p, QRectF(r.left(), r.top() - pf(2), pf(120), pf(14)), label, font("b", 11),
                       C_LIME if (sel or z["kind"] == "hi") else col, outline=QColor(0, 0, 0, 170), ow=pf(2.5))
         if self.draw_rect is not None:
             kind = m.tool_now()
-            col = C_LIME if kind == "hi" else QColor("#e6ebf0")
+            col = {"hi": C_LIME, "cut": C_CUT}.get(kind, QColor("#e6ebf0"))
             pen = QPen(col, max(1.5, pf(2)))
             pen.setDashPattern([4, 2])
             p.setPen(pen)
             (p.drawEllipse if m.zone_shape.get(kind) == "ellipse" else p.drawRect)(self.draw_rect)
+        if self.lasso:
+            pts = [self.to_screen(*q) for q in self.lasso]
+            closing = self.lasso_pos is not None and self._at_first_point(self.lasso_pos)
+            line = pts + ([pts[0] if closing else self.lasso_pos] if self.lasso_pos is not None else [])
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, 150), max(3.0, pf(4))))
+            p.drawPolyline(QPolygonF(line))
+            p.setPen(QPen(C_CUT, max(1.5, pf(2))))
+            p.drawPolyline(QPolygonF(line))
+            p.setPen(QPen(QColor(0, 0, 0, 200), max(1.0, pf(1.5))))
+            for i, q in enumerate(pts):
+                p.setBrush(C_LIME if i == 0 and len(pts) >= 3 else C_CUT)      # lime: a click here closes the lasso
+                rad = pf(8 if closing else 6) if i == 0 else pf(3.5)
+                p.drawEllipse(q, rad, rad)
 
 
 class ResultView(ImageView):
@@ -1862,7 +1994,7 @@ class MainWindow(QWidget):
         self.flat_pix = None        # source snapped to that palette (preview)
         self.tool = "hi"
         self.space_pan = False
-        self.zone_shape = {"hi": "ellipse", "lo": "ellipse"}
+        self.zone_shape = {"hi": "ellipse", "lo": "ellipse", "cut": "lasso"}
         self.rows, self.rec, self.sel_row = [], None, None
         self.proc = None
         self.q: queue.Queue = queue.Queue()
@@ -1941,13 +2073,12 @@ class MainWindow(QWidget):
         self.res_view = ResultView(self)
         self.tool_btns = {
             "pan": ToolButton(self, lambda: "Tool_Hand.svg"),
-            "hi": ToolButton(self, lambda: "Tool_Quality.svg" if self.zone_shape["hi"] == "ellipse" else "Tool_Quality_sqr.svg", corner=True),
-            "lo": ToolButton(self, lambda: "Tool_LowPriority.svg" if self.zone_shape["lo"] == "ellipse" else "Tool_LowPriority_sqr.svg", corner=True),
+            **{k: ToolButton(self, lambda k=k: zone_icon(k, self.zone_shape[k]), corner=True) for k in ("hi", "lo", "cut")},
             "clear": ToolButton(self, lambda: "Tool_Clear.svg"),
         }
-        for k in ("pan", "hi", "lo"):
+        for k in ("pan", "hi", "lo", "cut"):
             self.tool_btns[k].clicked.connect(lambda k=k: self.set_tool(k))
-        for k in ("hi", "lo"):
+        for k in ("hi", "lo", "cut"):
             self.tool_btns[k].menuRequested.connect(lambda k=k: self._shape_menu(k))
         self.tool_btns["clear"].clicked.connect(self.clear_zones)
         # right column
@@ -1965,7 +2096,7 @@ class MainWindow(QWidget):
                      (self.sp_masks, "tip_masks"), (self.lbl_masks, "tip_masks"), (self.ck_analyze, "tip_analyze"),
                      (self.sp_lines, "tip_lines"), (self.lbl_lines, "tip_lines"), (self.lbl_lines_pct, "tip_lines"),
                      (self.ck_no_lines, "tip_no_lines"), (self.tool_btns["pan"], "tip_hand"),
-                     (self.tool_btns["hi"], "tip_hi"), (self.tool_btns["lo"], "tip_lo"),
+                     (self.tool_btns["hi"], "tip_hi"), (self.tool_btns["lo"], "tip_lo"), (self.tool_btns["cut"], "tip_cut"),
                      (self.tool_btns["clear"], "tip_clear"), (self.src_view.bg_btn, "tip_bg"),
                      (self.src_view.path_btn, "tip_path"), (self.bar, "tip_generate"), (self.stop_btn, "tip_stop"),
                      (self.btn_game, "tip_to_game"), (self.btn_save, "tip_save_as"), (self.btn_all, "tip_save_all"),
@@ -2051,7 +2182,7 @@ class MainWindow(QWidget):
         pw = (lw - px(13)) // 2
         self.src_view.setGeometry(L, top, pw, bot - top)
         self.res_view.setGeometry(L + pw + px(13), top, lw - pw - px(13), bot - top)
-        for i, k in enumerate(("pan", "hi", "lo", "clear")):
+        for i, k in enumerate(("pan", "hi", "lo", "cut", "clear")):
             self.tool_btns[k].setGeometry(px(19), px(202) + i * px(45), px(40), px(40))
         # right column
         log_top = bot - px(168)
@@ -2192,6 +2323,9 @@ class MainWindow(QWidget):
                     self._tools_visual()
                 return True
             if t == QEvent.Type.KeyPress and not self._typing():
+                if k == Qt.Key.Key_Escape and self.src_view.lasso:
+                    self.src_view.lasso_cancel()
+                    return True
                 if k == Qt.Key.Key_Delete and self.sel is not None and not self.running():
                     self.delete_zone(self.sel)
                     return True
@@ -2206,6 +2340,7 @@ class MainWindow(QWidget):
 
     def set_tool(self, k):
         self.tool = k
+        self.src_view.lasso_cancel()
         self._tools_visual()
 
     def _tools_visual(self):
@@ -2227,12 +2362,21 @@ class MainWindow(QWidget):
         self.zone_shape[kind] = shape
         self.set_tool(kind)
 
-    def add_zone(self, rect):
+    def add_zone(self, rect, pts=None):
         kind = self.tool_now()
-        if kind not in ("hi", "lo"):
+        if kind not in ("hi", "lo", "cut"):
             return
         self.zones.append({"kind": kind, "shape": self.zone_shape[kind], "r": rect, "st": 100})
+        if pts:
+            self.zones[-1]["pts"] = pts
         self.select_zone(len(self.zones) - 1)
+        if kind == "cut":
+            self.cuts_changed()
+
+    def cuts_changed(self):
+        """The picture that gets painted has changed: find the flat colours again without the cut-out parts."""
+        if self.flat_on:
+            self._flat_timer.start(10)
 
     def select_zone(self, i):
         if self.running():
@@ -2242,13 +2386,17 @@ class MainWindow(QWidget):
         self.src_view.update()
 
     def delete_zone(self, i):
-        del self.zones[i]
+        kind = self.zones.pop(i)["kind"]
         self.sel = None
         self.select_zone(None)
+        if kind == "cut":
+            self.cuts_changed()
 
     def clear_zones(self):
         self.zones = []
+        self.src_view.lasso_cancel()
         self.select_zone(None)
+        self.cuts_changed()
 
     def views_changed(self):
         self.src_view.update_popup()
@@ -2367,6 +2515,7 @@ class MainWindow(QWidget):
         sq = self._square(self.src_img)
         if sq.size[0] != 1024:      # like the generator: smooth resize first (small pictures up), then snap colours
             sq = sq.resize((1024, 1024), Image.BOX if sq.size[0] > 1024 else Image.BICUBIC)
+        sq = cut_out(sq, self.zones)
         a = np.asarray(sq, np.float32) / 255
         pal = fpal.extract_palette(a[..., :3], a[..., 3], fpal.merge_tol(self.flat_merge))
         snapped = fpal.snap(a[..., :3], pal, alpha=a[..., 3])
@@ -2474,6 +2623,7 @@ class MainWindow(QWidget):
         self._show_previous()
         self.vs.z, self.vs.c = 1.0, [0.5, 0.5]
         self.zones, self.sel = [], None
+        self.src_view.lasso_cancel()
         self.flat_pal, self.flat_pix = None, None
         if self.flat_on:
             self._flat_timer.start(10)
@@ -2541,6 +2691,12 @@ class MainWindow(QWidget):
     def start(self):
         if self.src_path is None or self.running():
             return
+        self.src_view.lasso_cancel()
+        cuts = any(z["kind"] == "cut" for z in self.zones)
+        square = cut_out(self._square(self.src_img), self.zones)
+        if cuts and square.getchannel("A").getextrema()[1] == 0:
+            self._log("error", self.t("cut_all"))
+            return
         free = self._free_vram_gb()
         if free is not None and free < 3.0 and not self.ask(self.t("vram_low", free=free)):
             return
@@ -2549,9 +2705,9 @@ class MainWindow(QWidget):
         run_dir = self.work / f"run{self.run_no}"
         run_dir.mkdir(parents=True, exist_ok=True)
         src = self.src_path
-        if self.src_img.size[0] != self.src_img.size[1]:   # pad to square (temp copy, the source is untouched)
+        if cuts or self.src_img.size[0] != self.src_img.size[1]:   # padded / cut out: a temp copy, the source is untouched
             sq = run_dir / (src.stem + ".square.png")
-            self._square(self.src_img).save(sq)
+            square.save(sq)
             src = sq
         self.out_json = run_dir / f"{self.src_path.stem}.gen{n}.json"
         self.main_saved = False
@@ -2568,6 +2724,8 @@ class MainWindow(QWidget):
         if self.flat_on:
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
+            if z["kind"] == "cut":       # already applied to the picture
+                continue
             flag = "--face" if z["kind"] == "hi" else "--low"
             # "--face=..." form: a zone sticking out of the picture starts with a minus, argparse would take it for an option
             cmd += [flag + "=" + ("ellipse:" if z["shape"] == "ellipse" else "") + ",".join(map(str, z["r"])) + f"@{z['st'] / 100:g}"]
