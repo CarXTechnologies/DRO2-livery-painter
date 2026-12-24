@@ -1,6 +1,7 @@
 """
 DRO2 livery generator: turns a picture into livery layers (ellipses, rectangles, triangles, lines and masks)
-and saves them as JSON for the game's generated-sticker import. Runs on an NVIDIA GPU (CUDA), falls back to the CPU.
+and saves them as JSON for the game's generated-sticker import. Runs on an NVIDIA GPU (CUDA) or on the processor: there
+the heavy steps are done by a small compiled engine (cpu_engine.py, engine/), PyTorch alone is the last resort.
 
 Pipeline:
   1. importance map: transparent areas ~0, edges/detail up, user face boxes x10
@@ -22,10 +23,13 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # the embedded Python doesn't look next to the script
+import cpu_engine
 import flat_palette as fpal
 import livery_optimizer as lo
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
+ENGINE = [False]   # True: the heavy steps run in the fast processor engine (cpu_engine.py)
 A_MIN, A_MAX = 0.12, 0.995
 FLAT = {"pal": None, "onehot": None}   # flat-colour mode: palette [K,3] (torch) -> every layer opaque, colour strictly from it;
                                       # onehot [K,H,W] = where each palette colour is in the (snapped) picture
@@ -247,6 +251,27 @@ def breathe():
     if busy >= 0.01:
         time.sleep(min(0.02, busy * 0.04))
         _BACKGROUND["t"] = time.perf_counter()
+
+
+LIVE = {"path": None, "last": 0.0, "over": []}     # unfinished work for the window; finished layers above it
+
+
+def live_due():
+    return LIVE["path"] is not None and time.time() - LIVE["last"] >= 1.0
+
+
+def live_frame(P, T, shown=0):
+    """One picture of the unfinished work (premultiplied colour [3,h,w], transmittance [h,w]); same file as Live in the engine."""
+    LIVE["last"] = time.time()
+    a = (1 - T).clamp(0, 1)
+    im = (torch.cat([torch.minimum(P.clamp(min=0), a[None]), a[None]]).permute(1, 2, 0) * 255 + 0.5).byte().cpu().contiguous().numpy()
+    tmp = str(LIVE["path"]) + ".tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(np.array([im.shape[1], im.shape[0], shown], np.int32).tobytes() + im.tobytes())
+        os.replace(tmp, LIVE["path"])
+    except OSError:         # the window is reading the previous picture: skip this one
+        pass
 
 
 class Checkpoint:
@@ -693,6 +718,10 @@ def render_tiled(shapes: Shapes, bg, box, size, soft=0.5, tile=TILE, kc=48):
 @torch.no_grad()
 def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3, seed=0, log=print, ellipse_share=0.3, per_step=4, lows=(), outline=None, max_lines=None, no_line_zones=(), faces=(), start=None, ck=None, part="", resume=None):
     """Batched greedy init on GPU (best of many random shapes, layer by layer). Returns numpy arrays of params."""
+    if ENGINE[0]:
+        return cpu_engine.greedy(sys.modules[__name__], target, wmap, bg, n_shapes, canvas_px, res=res, seed=seed, log=log,
+                                 ellipse_share=ellipse_share, per_step=per_step, lows=lows, outline=outline, max_lines=max_lines,
+                                 no_line_zones=no_line_zones, faces=faces, start=start)
     g = torch.Generator(device=DEV).manual_seed(seed)
     # target: [h,w,3] (opaque, over bg) or list of (target_over_backdrop [h,w,3], backdrop rgb) pairs
     pairs = target if isinstance(target, list) else [(target, bg)]
@@ -876,6 +905,8 @@ def greedy(target, wmap, bg, n_shapes, canvas_px, res=256, batch=1536, rounds=3,
             ck.save("greedy", part=part, greedy=dict(
                 out={k: [[float(x) for x in c] for c in v] if k == "col" else list(v) for k, v in out.items()},
                 canvas=[C.cpu() for C in Cs], placed=placed, next_log=next_log, n_lines=n_lines, rng=g.get_state()))
+        if len(Cs) == 2 and live_due():      # the same layers over black and over white: colour and coverage
+            live_frame(Cs[0], (Cs[1] - Cs[0]).mean(0), placed)
         if placed >= next_log:
             next_log += 200
             e = float(sum((((T - C) ** 2).mean(0) * Wm).mean() for T, C in zip(Ts, Cs)) / len(Ts))
@@ -903,6 +934,12 @@ def place_masks(shapes, alpha, wmap, canvas_px, n_masks, res=256, batch=2048, da
         cov = 1 - Tr
         good = (cov * (1 - al) ** 2 * Wm).reshape(-1)        # spill we want to cut
         bad = (cov * al * Wm).reshape(-1) * damage            # figure we must not cut
+    if ENGINE[0]:
+        out, cut = cpu_engine.place_masks(sys.modules[__name__], good.reshape(res, res).numpy(), bad.reshape(res, res).numpy(), canvas_px,
+                                          n_masks, seed, min_gain, 0.005 if hole is not None else 0.01)
+        n = len(out["cx"])
+        log(f"  masks placed: {n}  (spill cut {100 * cut:.0f}%)")
+        return Shapes(**out, col=np.ones((n, 3)), a=np.full(n, A_MAX)) if n else None
     px = canvas_px / res
     X = ((torch.arange(res, device=DEV) + 0.5) * px)[None, :].expand(res, res)
     Y = ((torch.arange(res, device=DEV) + 0.5) * px)[:, None].expand(res, res)
@@ -1048,7 +1085,23 @@ def img_loss(shapes, bg, box, size, soft, T, W, masks=None, mask_at=None):
     return (((img - T) ** 2).mean(0) * W).mean()
 
 
+def crop_views(faces, canvas_px, target_px, face_res):
+    """Close-ups of the quality zones: (box in canvas px, raster size, the same box in target pixels)."""
+    out = []
+    for box in zone_crops(faces):
+        x0, y0, x1, y1 = (min(max(v, 0.0), float(canvas_px)) for v in box)   # zones may stick out of the picture
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            continue
+        s = canvas_px / target_px
+        out.append(((x0, y0, x1, y1), (face_res, max(8, int(round(face_res * (x1 - x0) / (y1 - y0))))),
+                    tuple(int(v / s) for v in (x0, y0, x1, y1))))
+    return out
+
+
 def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_res, lr=1.0, log=print, tag="", masks=None, coarse=False, mask_at=None, ck=None, resume=None):
+    if ENGINE[0] and bg is None:
+        return cpu_engine.joint_opt(sys.modules[__name__], shapes, target_t, wmap_t, canvas_px, faces, iters, res, face_res,
+                                    lr=lr, log=log, tag=tag, masks=masks, mask_at=mask_at)
     params = [
         {"params": [shapes.cx, shapes.cy], "lr": lr * canvas_px / 1400},
         {"params": [shapes.lrx, shapes.lry], "lr": 0.01 * lr},
@@ -1067,17 +1120,9 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
         r = int(full_res * f)
         levels[f] = (r, F.interpolate(target_t[None], (r, r), mode="area")[0],
                      F.interpolate(wmap_t[None, None], (r, r), mode="area")[0, 0])
-    crops = []
-    for box in zone_crops(faces):
-        x0, y0, x1, y1 = (min(max(v, 0.0), float(canvas_px)) for v in box)   # zones may stick out of the picture
-        if x1 - x0 < 8 or y1 - y0 < 8:
-            continue
-        s = canvas_px / target_t.shape[-1]
-        X0, Y0, X1, Y1 = (int(v / s) for v in (x0, y0, x1, y1))
-        h = face_res; w = max(8, int(round(face_res * (x1 - x0) / (y1 - y0))))
-        crops.append(((x0, y0, x1, y1), (h, w),
-                      F.interpolate(target_t[None, :, Y0:Y1, X0:X1], (h, w), mode="area")[0],
-                      F.interpolate(wmap_t[None, None, Y0:Y1, X0:X1], (h, w), mode="area")[0, 0]))
+    crops = [(box, size, F.interpolate(target_t[None, :, Y0:Y1, X0:X1], size, mode="area")[0],
+              F.interpolate(wmap_t[None, None, Y0:Y1, X0:X1], size, mode="area")[0, 0])
+             for box, size, (X0, Y0, X1, Y1) in crop_views(faces, canvas_px, target_t.shape[-1], face_res)]
     t0 = time.time()
     first = 0
     if resume is not None:
@@ -1113,6 +1158,9 @@ def joint_opt(shapes, target_t, wmap_t, bg, canvas_px, faces, iters, res, face_r
                 shapes.col.copy_(torch.log(c / (1 - c)))
             if masks is not None:
                 masks.lrx.clamp_(min=math.log(2.0)); masks.lry.clamp_(min=math.log(2.0))
+        if tag.startswith("#") and tag[1:2].isdigit() and live_due():
+            with torch.no_grad():
+                live_frame(*render_stack(shapes, masks, mask_at, (0, 0, canvas_px, canvas_px), (res, res), soft))
         if it % 100 == 0 or it == iters - 1:
             log(f"  joint{tag} {it:4d}/{iters}  loss {loss.item():.6f}  [{time.time() - t0:.0f}s]{vram_peak() if it % 500 == 0 else ''}")
         if ck is not None and ck.due() and math.isfinite(loss.item()):
@@ -1204,6 +1252,13 @@ def prune(shapes_json, target_np, wmap_np, bg, canvas_px, n_keep, work=560, log=
     """Exact-cost pruning + colour refit, reusing livery_optimizer on a numpy raster."""
     s = work / canvas_px
     H = W = work
+    if ENGINE[0]:
+        ref = np.asarray(Image.fromarray((target_np * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS), np.float32) / 255
+        wm = np.asarray(Image.fromarray(wmap_np).resize((W, H), Image.BILINEAR), np.float32)
+        out = [{**shapes_json[i], "color": [int(round(float(v) * 255)) for v in c] + [int(shapes_json[i]["color"][3])]}
+               for i, c in cpu_engine.prune(sys.modules[__name__], shapes_json, ref, wm, bg, canvas_px, n_keep, FLAT["pal"] is None)]
+        log(f"  pruned {len(shapes_json)} -> {len(out)}")
+        return darken_json_lines(out)
     layers = []
     for idx, sh in enumerate(shapes_json):
         r = raster_one(sh, s, W, H)
@@ -1261,6 +1316,8 @@ def json_stack(shapes_json):
 def render_json(shapes_json, box, size, soft):
     """Transparent render of a JSON layer list in game order; masks may form several blocks (each erases everything
     below it). -> premultiplied rgb [3,h,w], transmittance [h,w]."""
+    if ENGINE[0]:
+        return cpu_engine.render_json(sys.modules[__name__], shapes_json, box, size, soft)
     P, T = torch.zeros((3, *size), device=DEV), torch.ones(size, device=DEV)
     i = 0
     while i < len(shapes_json):
@@ -1305,7 +1362,8 @@ def probe_device():
 
 def main(argv=None):
     if "--probe" in (sys.argv[1:] if argv is None else argv):   # quick hardware check for the window
-        print("probe " + probe_device(), flush=True)
+        print("probe engine " + ("yes" if cpu_engine.available() else "no"))
+        print("probe gpu " + ("yes" if probe_device() != "cpu" else "no"), flush=True)
         return
     ap = argparse.ArgumentParser()
     ap.add_argument("source")
@@ -1351,8 +1409,10 @@ def main(argv=None):
     ap.add_argument("--flat-colors", type=float, default=None, metavar="MERGE",
                     help="flat-colour mode: opaque layers in the picture's own palette; MERGE 0..100 = how strongly similar colours are merged")
     ap.add_argument("--stack-dump", help="file for periodic stack dumps (diagnosing a stuck run)")
+    ap.add_argument("--no-engine", action="store_true", help="processor: use PyTorch instead of the fast engine")
     ap.add_argument("--checkpoint", help="file for the recovery point (rewritten as the run goes on)")
     ap.add_argument("--resume", action="store_true", help="continue from the --checkpoint file (same other options!)")
+    ap.add_argument("--live", help="file for pictures of the unfinished work (rewritten about once a second)")
     ap.add_argument("--no-background", action="store_true", help="full speed: don't yield to other programs")
     ap.add_argument("--device", choices=("auto", "cpu"), default="auto", help="cpu = ignore the graphics card")
     args = ap.parse_args(argv)
@@ -1369,17 +1429,11 @@ def main(argv=None):
     if not args.no_background:
         background_mode(log)
     ck = Checkpoint(args.checkpoint, log)
+    LIVE["path"] = args.live
     R = Checkpoint.load(args.checkpoint, log) if args.resume and args.checkpoint else None
     stage = R["stage"] if R else None       # None | greedy | joint#1 | joint#2 | analyze
     if R:
         log(f"resumed from the recovery point: {stage}")
-    if DEV == "cpu":   # no usable graphics card: never run the GPU presets here (hours) - cap them to the CPU preset
-        changed = [k for k, v in CPU_LIGHT.items() if getattr(args, k) > v]
-        for k in changed:
-            setattr(args, k, CPU_LIGHT[k])
-        if changed:
-            log("CPU mode: light settings (" + ", ".join(f"{k}={CPU_LIGHT[k]}" for k in changed) + ")")
-
     global LINE_MAX_VALUE
     LINE_MAX_VALUE = args.line_max_value
     LOW_STRENGTH[0] = min(1.0, max(0.1, args.low_strength))
@@ -1390,6 +1444,18 @@ def main(argv=None):
     if extra:
         load_bank(args.assets, args.catalog, extra)
         log(f"shapes: ellipse + {', '.join(p_.split('/')[-1] for p_ in extra)}")
+    ENGINE[0] = DEV == "cpu" and not args.no_engine and cpu_engine.supported(sys.modules[__name__]) and cpu_engine.available()
+    if ENGINE[0]:
+        log(f"processor engine: {cpu_engine.THREADS} threads")
+        if args.checkpoint:
+            cpu_engine.TMP[0] = str(Path(args.checkpoint).resolve().parent)
+    if DEV == "cpu" and not ENGINE[0]:   # no usable graphics card, no engine: never run the GPU presets here (hours) - cap them to the CPU preset
+        changed = [k for k, v in CPU_LIGHT.items() if getattr(args, k) > v]
+        for k in changed:
+            setattr(args, k, CPU_LIGHT[k])
+        if changed:
+            log("CPU mode: light settings (" + ", ".join(f"{k}={CPU_LIGHT[k]}" for k in changed) + ")")
+
     P = args.canvas
     bg = [float(v) / 255 for v in args.bg.split(",")]
     faces = [parse_zone(f) for f in args.face]
@@ -1521,6 +1587,7 @@ def main(argv=None):
             again = True
     if again:
         ck.common.update(n_base=n_base, post=post)
+        LIVE["over"] = post
         joint_opt(shapes, target_t, wmap_t, opt_bg, P, faces, args.iters // 3, args.res, 384, lr=0.5, log=log, tag="#2", masks=masks, mask_at=n_base,
                   ck=ck, resume=R if stage == "joint#2" else None)
         js = to_json_shapes(shapes)

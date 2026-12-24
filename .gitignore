@@ -16,6 +16,7 @@ for_sharing/
 
 # Installer build
 build/
+engine/bin/
 installer/_cache/
 
 # local notes, not part of the repository

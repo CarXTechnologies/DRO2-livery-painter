@@ -14,8 +14,9 @@ for the livery editor in **CarX Drift Racing Online 2**. Add the generated .json
 ### Requirements
 
 - Windows 10 or 11 (64-bit).
-- An **NVIDIA** graphics card - preferably RTX 20xx / GTX 16xx or newer, 4 GB of video memory, driver 580 or newer.
-  Older cards (GTX 9xx / 10xx) work too. Without NVIDIA the program runs on the processor, many times slower.
+- Any modern processor: 900 layers take from half a minute to a few minutes. A graphics card is not needed.
+- Optional, for generation on the GPU: an **NVIDIA** card - preferably RTX 20xx / GTX 16xx or newer, 4 GB of video memory,
+  driver 580 or newer. Older cards (GTX 9xx / 10xx) work too.
 - About 5 GB of disk space and an internet connection during installation.
 
 ### Installation
@@ -38,8 +39,9 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
 ### How to use
 
 1. Drop a picture onto the window or click the "SOURCE" panel.
-2. Choose the **preset** (Fast / Balanced / Quality), the **method** (which shapes to use) and the number of
+2. Choose the **preset** (Fast / Balanced / Quality), the **shapes** to paint with and the number of
    **layers** (usually 900; the game allows 3000 layers per car). Balanced is recommended.
+   **Generation method**: CPU (default) is fast and leaves the video memory to the game, GPU uses an NVIDIA graphics card.
 3. For the best quality, mark **zones** with the tools left of the source:
    - quality zone - faces and important small details get more layers;
    - low-detail zone (dotted) - areas that need no detail - smoke, background segments, etc.
@@ -68,7 +70,7 @@ Almost every control has a tooltip - hover over it. Language (RU / EN) is in the
 
 - **"The NVIDIA driver is too old"** - update it: [nvidia.com/drivers](https://www.nvidia.com/drivers/) or the NVIDIA App.
 - **"Not enough video memory"** - close the game and other heavy programs, or stop generation and choose the "Fast" preset to start over.
-- **Generation is very slow** - the game occupies the video memory (the window warns about it) or no NVIDIA card was found.
+- **Generation is very slow** - switch the generation method to CPU: on the GPU the game may be occupying the video memory (the window warns about it).
 - **Unexpected error** - details are saved to `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Send this file to the developers via [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
   Issues are public: the log may contain your Windows user name and folder paths - replace them before posting.
@@ -90,8 +92,9 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 ### Что нужно
 
 - Windows 10 или 11 (64-бит).
-- Видеокарта **NVIDIA** - желательно RTX 20xx / GTX 16xx или новее, от 4 ГБ видеопамяти, драйвер 580 или новее.
-  Старые карты (GTX 9xx / 10xx) тоже работают. Без NVIDIA программа работает на процессоре, но во много раз медленнее.
+- Любой современный процессор: 900 слоев занимают от полуминуты до нескольких минут. Видеокарта не обязательна.
+- По желанию, для генерации на ГПУ: видеокарта **NVIDIA** - желательно RTX 20xx / GTX 16xx или новее, от 4 ГБ видеопамяти,
+  драйвер 580 или новее. Старые карты (GTX 9xx / 10xx) тоже работают.
 - Около 5 ГБ места на диске и интернет на время установки.
 
 ### Установка
@@ -116,8 +119,9 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 ### Как пользоваться
 
 1. Перетащите картинку в окно или щелкните по панели "ИСХОДНИК".
-2. Выберите **пресет** (Быстро / Баланс / Качество), **метод** (какие фигуры использовать) и число **слоев**
+2. Выберите **пресет** (Быстро / Баланс / Качество), **формы** (какими фигурами рисовать) и число **слоев**
    (обычно 900; лимит игры - 3000 слоев на машину). Рекомендуется пресет "Баланс".
+   **Метод генерации**: ЦП (по умолчанию) работает быстро и оставляет видеопамять игре, ГПУ использует видеокарту NVIDIA.
 3. Для лучшего качества отметьте **зоны** инструментами слева от исходника:
    - зона качества - лица и важные мелкие детали, туда уйдет больше слоев;
    - зона экономии (с точками) - то, что можно не детализировать: дым, участки фона и т. п.;
@@ -149,7 +153,7 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
   или приложение NVIDIA App.
 - **"Не хватило видеопамяти"** - закройте игру и другие тяжелые программы или остановите генерацию и начните
   заново с пресетом "Быстро".
-- **Генерация очень медленная** - видеопамять занята игрой (окно предупредит) или видеокарта NVIDIA не найдена.
+- **Генерация очень медленная** - переключите метод генерации на ЦП: на ГПУ видеопамять может быть занята игрой (окно предупредит).
 - **Непредвиденная ошибка** - подробности сохраняются в `%LOCALAPPDATA%\DRO2 Livery Painter\crash_log.txt`.
   Пришлите этот файл разработчикам через [Issues](https://github.com/CarXTechnologies/DRO2-livery-painter/issues).
   Issues видны всем: в журнале могут быть имя пользователя Windows и пути к папкам - замените их перед отправкой.
@@ -178,6 +182,7 @@ pytorch.org (exact versions and checksums: [installer/wheels.lock](installer/whe
 | `livery_gen.py` | the generator (PyTorch, GPU) |
 | `livery_optimizer.py` | layer pruning used by the generator |
 | `flat_palette.py` | flat-colour mode: palette of the picture and snapping to it |
+| `cpu_engine.py`, `engine/` | fast processor engine (C#) and the bridge to it; `python installer/build.py engine` compiles it |
 | `assets/` | icons and fonts of the window |
 | `data/` | shape textures and their in-game vinyl ids |
 | `installer/` | Setup.exe build: Inno Setup script, pinned libraries, build script |

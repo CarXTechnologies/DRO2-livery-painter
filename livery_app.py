@@ -80,6 +80,18 @@ DEFAULT_TIMING = {
 # no usable graphics card: one light preset only (the generator caps heavier settings on the CPU by itself too)
 CPU_ARGS = ["--device", "cpu", "--iters", "600", "--res", "384", "--greedy-batch", "256", "--greedy-rounds", "1",
             "--overshoot", "1.2"]
+# the same presets for the processor engine (engine/LiveryEngine.cs), the default way: quick enough for longer polishing
+ENGINE_ARGS = [["--device", "cpu", "--face-weight", "5", "--iters", it, "--overshoot", ov]
+               for it, ov in (("800", "1.5"), ("2500", "1.8"), ("4000", "2.0"), ("6000", "2.4"))]
+
+
+def engine_timing(preset, lines):
+    """First guess of (generation, analysis) seconds per 900 layers; one run on this PC corrects it."""
+    k = (0.45, 1.0, 1.6, 2.6)[preset] * (1.3 if lines else 1.0)
+    threads = os.cpu_count() or 8
+    return (10 + 480 / threads) * k, 4 + 80 / threads     # measured: 32 fast threads 17 + 7 s, 4 slow cores 130 + 24 s
+
+
 CPU_MAX_SECONDS = 15 * 60    # above this estimate the CPU mode warns that there are too many layers
 PHASES = [  # regex, progress start, span, status key
     (re.compile(r"greedy (\d+)/(\d+)"), 0.02, 0.30, "st_greedy"),   # ~a third of the time on big layer counts
@@ -112,7 +124,7 @@ STRINGS = {
     "en": {
         "livery_painter": "LIVERY PAINTER",
         "preset": "Preset:", "presets": ["Fast", "Balanced", "Quality", "Max quality"],
-        "method": "Generation method:",
+        "method": "Shapes:", "device": "Generation method:", "devices": ["CPU", "GPU"],
         "methods": ["Ellipses only", "Ellipses + rectangles", "Ellipses + rectangles + triangles", "All + lines"],
         "layers": "Layers:", "masks": "Max masks", "lines_max": "Lines at most", "lines_pct": "% of layers",
         "no_lines": "No lines in quality zones", "analyze": "Analysis: how many it needs",
@@ -131,7 +143,7 @@ STRINGS = {
         "copy": "Copy", "copy_all": "Copy all",
         "st_start": "Starting...", "st_greedy": "Placing layers", "st_joint1": "Refining all layers",
         "st_joint2": "Refining after pruning", "st_analysis": "Analysing layer count",
-        "tip_preset": "Fast - a draft in a couple of minutes. Balanced - the usual choice.\nQuality - about 1.5x longer, a little more accurate in fine details.\nMax quality - about 2x longer than Balanced, the most accurate.",
+        "tip_preset": "Fast - a quick draft. Balanced - the usual choice.\nQuality - about 1.5x longer, a little more accurate in fine details.\nMax quality - about 2x longer than Balanced, the most accurate.",
         "tip_method": "Which shapes to paint with. \"All + lines\" adds thin lines for dark outlines.",
         "tip_layers": "How many layers the sticker gets. The game allows 3000 layers per car.",
         "tip_masks": "Mask layers cut holes and notches out of the shapes below them. 0 - no masks.\n"
@@ -190,6 +202,13 @@ STRINGS = {
         "no_cuda": "NVIDIA graphics card (CUDA) not found - generation will be very slow",
         "presets_cpu": ["For CPU"],
         "tip_preset_cpu": "No suitable NVIDIA graphics card found - only the light CPU preset is available:\nfaster on the processor, a somewhat simpler result.",
+        "engine_mode": "No suitable NVIDIA graphics card found - generation runs on the processor",
+        "engine_off": "The processor engine doesn't start (an antivirus may be blocking it) - generation runs on the graphics card",
+        "tip_device": "What does the work.\nCPU - the processor: fast, works on any PC and leaves the video memory to the game.\n"
+                      "GPU - an NVIDIA graphics card: about the same quality, but usually slower and needs free video memory.\n"
+                      "The time for the current settings is shown on the button below.",
+        "tip_device_no_gpu": "Generation runs on the processor.\nGPU is not available: no suitable NVIDIA graphics card found.",
+        "tip_device_no_cpu": "Generation runs on the graphics card.\nCPU is not available: the processor engine doesn't start, an antivirus may be blocking it.",
         "cpu_mode": "No suitable NVIDIA graphics card found - the light CPU preset is on: faster, but a somewhat simpler result",
         "cpu_too_many": "Too many layers for CPU generation: estimated time is ~{t}!",
         "load_fail": "Can't open the picture: {err}",
@@ -210,7 +229,7 @@ STRINGS = {
     "ru": {
         "livery_painter": "LIVERY PAINTER",
         "preset": "Пресет:", "presets": ["Быстро", "Баланс", "Качество", "Макс. качество"],
-        "method": "Метод генерации:",
+        "method": "Формы:", "device": "Метод генерации:", "devices": ["ЦП", "ГПУ"],
         "methods": ["Только эллипсы", "Эллипсы + прямоугольники", "Эллипсы + прямоугольники + треугольники", "Все + линии"],
         "layers": "Слоев:", "masks": "Макс. масок", "lines_max": "Линии не больше", "lines_pct": "% слоев",
         "no_lines": "Без линий в зонах качества", "analyze": "Анализ: сколько слоев нужно",
@@ -229,7 +248,7 @@ STRINGS = {
         "copy": "Копировать", "copy_all": "Копировать все",
         "st_start": "Запуск...", "st_greedy": "Расстановка слоев", "st_joint1": "Доводка всех слоев",
         "st_joint2": "Доводка после урезания", "st_analysis": "Анализ числа слоев",
-        "tip_preset": "Быстро - черновик за пару минут. Баланс - обычный выбор.\nКачество - примерно в 1,5 раза дольше, чуть точнее в мелких деталях.\nМакс. качество - примерно в 2 раза дольше Баланса, самое точное.",
+        "tip_preset": "Быстро - быстрый черновик. Баланс - обычный выбор.\nКачество - примерно в 1,5 раза дольше, чуть точнее в мелких деталях.\nМакс. качество - примерно в 2 раза дольше Баланса, самое точное.",
         "tip_method": "Какими фигурами рисовать. \"Все + линии\" добавляет тонкие линии для темной обводки.",
         "tip_layers": "Сколько слоев будет в стикере. В игре лимит - 3000 слоев на машину.",
         "tip_masks": "Слои-маски вырезают дыры и выемки в фигурах под ними. 0 - без масок.\n"
@@ -288,6 +307,13 @@ STRINGS = {
         "no_cuda": "Видеокарта NVIDIA (CUDA) не найдена - генерация будет очень медленной",
         "presets_cpu": ["Для процессора"],
         "tip_preset_cpu": "Подходящая видеокарта NVIDIA не найдена - доступен только облегчённый режим для процессора:\nбыстрее, но результат немного проще.",
+        "engine_mode": "Подходящая видеокарта NVIDIA не найдена - генерация идет на процессоре",
+        "engine_off": "Движок для процессора не запускается (возможно, его блокирует антивирус) - генерация идет на видеокарте",
+        "tip_device": "Что выполняет генерацию.\nЦП - процессор: быстро, работает на любом ПК и не занимает видеопамять, она остается игре.\n"
+                      "ГПУ - видеокарта NVIDIA: качество примерно такое же, но обычно дольше и нужна свободная видеопамять.\n"
+                      "Время для текущих настроек показано на кнопке ниже.",
+        "tip_device_no_gpu": "Генерация идет на процессоре.\nГПУ недоступен: подходящая видеокарта NVIDIA не найдена.",
+        "tip_device_no_cpu": "Генерация идет на видеокарте.\nЦП недоступен: движок для процессора не запускается, возможно, его блокирует антивирус.",
         "cpu_mode": "Подходящая видеокарта NVIDIA не найдена - включён облегчённый режим для процессора: быстрее, но результат немного проще",
         "cpu_too_many": "Слишком много слоёв для генерации на процессоре: примерно {t}!",
         "load_fail": "Не удалось открыть картинку: {err}",
@@ -812,13 +838,61 @@ class DropDown(Hoverable):
         avail = self.width() - x - (pf(16) if narrow else pf(28))
         txt = self.items()[self.idx]
         fnt = font("b", self.text_size)
-        if self.icons:
-            avail -= pf(95)
-        txt = QFontMetricsF(fnt).elidedText(txt, Qt.TextElideMode.ElideRight, avail)
-        w = draw_text(p, QRectF(x, 0, self.width(), self.height()), txt, fnt, col)
-        if self.icons:
-            draw_shape_icons(p, x + w + pf(9), self.height() / 2, self.icons[self.idx], col, self.dpr())
+        if self.icons:      # closed: the icons alone say it, the names are in the list
+            draw_shape_icons(p, x, self.height() / 2, self.icons[self.idx], col, self.dpr())
+        else:
+            draw_text(p, QRectF(x, 0, self.width(), self.height()),
+                      QFontMetricsF(fnt).elidedText(txt, Qt.TextElideMode.ElideRight, avail), fnt, col)
         chevron(p, self.width() - (pf(11) if narrow else pf(14)), self.height() / 2, C_WHITE)
+
+
+class Switch(Hoverable):
+    """A few options side by side, one is on. An option that can't work on this PC is dimmed."""
+    changed = Signal(int)
+
+    def __init__(self, parent, items, idx, text_size=12):
+        super().__init__(parent)
+        self.items, self.idx, self.text_size = items, idx, text_size
+        self.off = set()        # unavailable options
+        self.at = -1            # option under the cursor
+
+    def want_w(self):
+        return len(self.items()) * (int(max(text_w(t, font("b", self.text_size)) for t in self.items())) + px(24))
+
+    def _option(self, e):
+        n = len(self.items())
+        return max(0, min(n - 1, int(e.position().x() * n / max(1, self.width()))))
+
+    def mouseMoveEvent(self, e):
+        self.at = self._option(e)
+        self.setCursor(Qt.CursorShape.ArrowCursor if self.at in self.off else Qt.CursorShape.PointingHandCursor)
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        i = self._option(e)
+        inside = self.down and self.rect().contains(e.position().toPoint())
+        super().mouseReleaseEvent(e)
+        if inside and i != self.idx and i not in self.off:
+            self.idx = i
+            self.update()
+            self.changed.emit(i)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), C_CTRL)
+        w = self.width() / len(self.items())
+        for i, t in enumerate(self.items()):
+            cell = QRectF(i * w, 0, w, self.height())
+            hover = self.hover and self.at == i and i not in self.off
+            col = QColor(C_WHITE if hover else C_MUTED)
+            if i == self.idx:
+                p.fillRect(cell, C_GREEN)
+                col = C_DARK_TEXT
+            elif hover:
+                p.fillRect(cell, C_CTRL_HOVER)
+            if i in self.off:
+                col.setAlpha(90)
+            draw_text(p, cell, t, font("b", self.text_size), col, Qt.AlignmentFlag.AlignCenter)
 
 
 class TitleButton(Hoverable):
@@ -2073,7 +2147,11 @@ class MainWindow(QWidget):
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start(200)
-        self.cpu_mode, self._cpu_warned = False, None
+        self.live, self._live_seen = None, 0              # the shown picture is unfinished work: layers in it, 0 = all of them (None: a finished one)
+        self.live_file: Path | None = None
+        self.cpu_mode, self._cpu_warned = False, None     # cpu_mode: no engine either - the slow one-preset mode
+        self.gpu_ok = self.engine_ok = None               # what works on this PC (None: not known yet)
+        self.device = "cpu"                               # the player's choice; the switch shows what is really used
         self._restore_ui()
         self._cpu_timer = QTimer(self)
         self._cpu_timer.setSingleShot(True)
@@ -2104,6 +2182,8 @@ class MainWindow(QWidget):
         self.cb_preset = DropDown(self, T("presets"), 1)
         self.lbl_method = Text(self, T("method"))
         self.cb_method = DropDown(self, T("methods"), 2, icons=METHOD_ICONS)
+        self.lbl_device = Text(self, T("device"))
+        self.sw_device = Switch(self, T("devices"), 0)
         self.lbl_layers = Text(self, T("layers"))
         self.sp_layers = Spin(self, 50, 3000, 50, 900)
         self.ck_analyze = CheckBox(self, T("analyze"), True)
@@ -2143,7 +2223,8 @@ class MainWindow(QWidget):
         self.log = LogPanel(self)
         # tooltips
         self.tips = [(self.cb_preset, "tip_preset"), (self.lbl_preset, "tip_preset"), (self.cb_method, "tip_method"),
-                     (self.lbl_method, "tip_method"), (self.sp_layers, "tip_layers"), (self.lbl_layers, "tip_layers"),
+                     (self.lbl_method, "tip_method"), (self.sw_device, "tip_device"),
+                     (self.lbl_device, "tip_device"), (self.sp_layers, "tip_layers"), (self.lbl_layers, "tip_layers"),
                      (self.sp_masks, "tip_masks"), (self.lbl_masks, "tip_masks"), (self.ck_analyze, "tip_analyze"),
                      (self.sp_lines, "tip_lines"), (self.lbl_lines, "tip_lines"), (self.lbl_lines_pct, "tip_lines"),
                      (self.ck_no_lines, "tip_no_lines"), (self.tool_btns["pan"], "tip_hand"),
@@ -2157,6 +2238,7 @@ class MainWindow(QWidget):
         for w in (self.cb_preset, self.cb_method):
             w.changed.connect(lambda _i: self.settings_changed())
         self.cb_method.changed.connect(lambda _i: self._lines_state())
+        self.sw_device.changed.connect(self._device_picked)
         self.cb_preset.changed.connect(lambda i: self.sp_masks.sb.setValue(PRESET_MASKS[i]))
         for w in (self.sp_layers, self.sp_masks, self.sp_lines):
             w.valueChanged.connect(lambda _v: self.settings_changed())
@@ -2211,7 +2293,9 @@ class MainWindow(QWidget):
         place(self.cb_preset, max(px(120), int(max(text_w(t, font("b", 12)) for t in self.cb_preset.items())) + px(46)),
               px(34), px(24))
         place(self.lbl_method, self.lbl_method.want_w(), px(24), px(8))
-        place(self.cb_method, px(400), px(50), px(20))
+        place(self.cb_method, px(160), px(34), px(24))
+        place(self.lbl_device, self.lbl_device.want_w(), px(24), px(8))
+        place(self.sw_device, self.sw_device.want_w(), px(34), px(24))
         place(self.lbl_layers, self.lbl_layers.want_w(), px(24), px(8))
         place(self.sp_layers, px(80), px(34), px(30))
         place(self.ck_analyze, self.ck_analyze.want_w(), px(24), 0)
@@ -2540,7 +2624,7 @@ class MainWindow(QWidget):
         ui = self.settings.get("ui", {})
         if not self.cpu_mode:               # the CPU mode shows its own one-item list: keep the real choice
             ui["preset"] = self.cb_preset.idx
-        ui.update(method=self.cb_method.idx, layers=self.sp_layers.value(), analyze=self.ck_analyze.checked,
+        ui.update(method=self.cb_method.idx, device=self.device, layers=self.sp_layers.value(), analyze=self.ck_analyze.checked,
                   masks=self.sp_masks.value(), lines=self.sp_lines.value(), no_lines=self.ck_no_lines.checked)
         self.settings["ui"] = ui
         save_settings(self.settings)
@@ -2556,6 +2640,8 @@ class MainWindow(QWidget):
                 self.cb_preset.idx = ui["preset"]
             if 0 <= ui.get("method", -1) < len(SHAPE_ARGS):
                 self.cb_method.idx = ui["method"]
+            if ui.get("device") in ("cpu", "gpu"):
+                self.device = ui["device"]
             for sp, k in ((self.sp_layers, "layers"), (self.sp_masks, "masks"), (self.sp_lines, "lines")):
                 if isinstance(ui.get(k), int):
                     sp.sb.setValue(ui[k])
@@ -2569,22 +2655,51 @@ class MainWindow(QWidget):
             self._restoring = False
         self.cb_preset.update(); self.cb_method.update()
         self._lines_state()
+        self._device_state()
 
-    # ---------------------------------------------------------------- no usable graphics card
+    # ---------------------------------------------------------------- processor or graphics card
+    @property
+    def engine(self):
+        """The run goes to the processor engine (else: the graphics card, or the slow cpu_mode)."""
+        return not self.cpu_mode and self.sw_device.idx == 0
+
+    def _device_picked(self, i):
+        self.device = "gpu" if i else "cpu"
+        self.settings_changed()
+
+    def _device_state(self):
+        """The switch follows the player's choice as far as this PC allows it."""
+        off = ({0} if self.engine_ok is False and self.gpu_ok is not False else set()) | ({1} if self.gpu_ok is False else set())
+        self.sw_device.off = off
+        self.sw_device.idx = 1 if 0 in off or (self.device == "gpu" and 1 not in off) else 0
+        self.sw_device.update()
+        tip = "tip_device_no_cpu" if 0 in off else "tip_device_no_gpu" if 1 in off else "tip_device"
+        self.tips = [(w, tip if k.startswith("tip_device") else k) for w, k in self.tips]
+        self._apply_tips()
+
     def _probe_device(self):
-        """Background: ask the generator whether the graphics card really works (a couple of seconds)."""
-        if "--cpu" in sys.argv:   # testing the CPU mode on a PC with a graphics card
-            self.q.put(("probe", "cpu"))
-            return
+        """Background: ask the generator what really works here, the graphics card and the engine (a couple of seconds)."""
         try:
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             out = subprocess.run([sys.executable, str(GEN), "--probe"], capture_output=True, text=True, timeout=120,
                                  cwd=str(HERE), creationflags=flags).stdout
-            dev = next((ln.split()[1] for ln in out.splitlines() if ln.startswith("probe ")), None)
+            found = dict(ln.split()[1:3] for ln in out.splitlines() if ln.startswith("probe "))
         except Exception:
-            dev = None
-        if dev == "cpu":    # unknown (probe failed) -> keep the normal presets; the generator caps them on the CPU anyway
-            self.q.put(("probe", "cpu"))
+            found = {}         # unknown: both ways stay open, the generator itself falls back to the processor
+        if "--cpu" in sys.argv:   # testing on a PC with a graphics card as if it had none
+            found["gpu"] = "no"
+        self.q.put(("probe", {k: v == "yes" for k, v in found.items()}))
+
+    def _on_probe(self, found):
+        self.gpu_ok, self.engine_ok = found.get("gpu"), found.get("engine")
+        self._device_state()
+        if self.gpu_ok is False and self.engine_ok is False:
+            self._apply_cpu_mode()
+        elif self.gpu_ok is False and self.device == "gpu":
+            self._log("info", self.t("engine_mode"))
+        elif self.engine_ok is False and self.device == "cpu":
+            self._log("warn", self.t("engine_off"))
+        self.bar.update()
 
     def _apply_cpu_mode(self):
         self.cpu_mode = True
@@ -2672,12 +2787,16 @@ class MainWindow(QWidget):
 
     # ---------------------------------------------------------------- time estimate
     def _timing_key(self):
-        return f"{'cpu' if self.cpu_mode else self.cb_preset.idx}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
+        return f"{'cpu' if self.cpu_mode else ('eng' if self.engine else '') + str(self.cb_preset.idx)}|{int('line' in SHAPE_ARGS[self.cb_method.idx])}"
+
+    def _timing(self, key):
+        known = self.settings.get("timing", {}).get(key) or DEFAULT_TIMING.get(key)
+        return known or (engine_timing(int(key[3]), key.endswith("|1")) if key.startswith("eng") else (200, 80))
 
     def estimate(self, key=None, n=None, analyze=None):
         """Seconds for the current settings: per-900-layer timings scaled by the layer count."""
         key = key or self._timing_key()
-        gen, ana = (self.settings.get("timing", {}).get(key) or DEFAULT_TIMING.get(key, (200, 80)))
+        gen, ana = self._timing(key)
         n = n or max(50, self.sp_layers.value())
         analyze = self.ck_analyze.checked if analyze is None else analyze
         return (gen + (ana if analyze else 0)) * n / 900
@@ -2685,7 +2804,7 @@ class MainWindow(QWidget):
     def _record_timing(self, seconds):
         """Remember how long this kind of run really took on this PC (smoothed), per 900 layers."""
         key, n, analyze = self._run_key, self._run_n, self._run_analyze
-        gen, ana = self.settings.get("timing", {}).get(key) or DEFAULT_TIMING.get(key, (200, 80))
+        gen, ana = self._timing(key)
         per900 = seconds * 900 / n
         if analyze:
             share = gen / (gen + ana)
@@ -2759,6 +2878,8 @@ class MainWindow(QWidget):
         self._show_result(Path(found[0]["png"]), found[0]["layers"])
 
     def result_caption(self):
+        if self.live is not None:       # unfinished: what is going on
+            return self.t("st_greedy" if self.live else "st_joint1" if self.phase_key == "st_greedy" else self.phase_key)
         r = self._sel()
         if r and r.get("game"):
             return self.t("in_game", n=r["layers"])
@@ -2813,7 +2934,7 @@ class MainWindow(QWidget):
         if cuts and square.getchannel("A").getextrema()[1] == 0:
             self._log("error", self.t("cut_all"))
             return
-        free = self._free_vram_gb()
+        free = None if self.engine or self.cpu_mode else self._free_vram_gb()
         if free is not None and free < 3.0 and not self.ask(self.t("vram_low", free=free)):
             return
         n = self.sp_layers.value()
@@ -2836,7 +2957,7 @@ class MainWindow(QWidget):
             cmd += ["--max-line-share", str(max(0.0, min(1.0, self.sp_lines.value() / 100)))]
             if self.ck_no_lines.checked:
                 cmd += ["--no-lines-in-zones"]
-        cmd += (CPU_ARGS if self.cpu_mode else PRESET_ARGS[self.cb_preset.idx]) + ["--masks", str(max(0, self.sp_masks.value()))]
+        cmd += (CPU_ARGS if self.cpu_mode else (ENGINE_ARGS if self.engine else PRESET_ARGS)[self.cb_preset.idx]) + ["--masks", str(max(0, self.sp_masks.value()))]
         if self.flat_on:
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
@@ -2849,6 +2970,8 @@ class MainWindow(QWidget):
         levels = [int(n * f) // 10 * 10 for f in (5 / 6, 2 / 3, 1 / 2, 1 / 3)] if self.ck_analyze.checked else []
         cmd += ["--analyze", ",".join(map(str, levels))]
         self._log("info", "> " + " ".join(f'"{c}"' if " " in c else c for c in cmd[2:]))
+        self.live_file = run_dir / "live.bin"
+        cmd += ["--live", str(self.live_file)]
         self._cmd = cmd + ["--checkpoint", str(run_dir / "resume.pt")]
         self._crashes, self._recovered = 0, False
         self.not_copied = False
@@ -2858,6 +2981,7 @@ class MainWindow(QWidget):
         self._run_estimate = self.estimate()
         self._stopped = False
         self.run_bg = QColor(self.bg)
+        self.live, self._live_seen = None, 0
         self.bar.progress = 0.0
         self.bar.label = "~" + fmt_time(self._run_estimate)
         self.phase_key = "st_start"
@@ -2882,7 +3006,7 @@ class MainWindow(QWidget):
 
     def _try_recover(self, code):
         """After a driver crash: wait for the driver, then go on from the last recovery point. False = give up."""
-        if self._stopped or self._oom or not (code in CRASH_CODES or self._gpu_lost):
+        if self._stopped or self._oom or self._run_key.startswith("eng") or not (code in CRASH_CODES or self._gpu_lost):
             return False
         if time.time() - self._t_launch > RECOVER_CALM:
             self._crashes = 0
@@ -2921,12 +3045,13 @@ class MainWindow(QWidget):
                 if kind == "line":
                     self._on_line(val)
                 elif kind == "probe":
-                    self._apply_cpu_mode()
+                    self._on_probe(val)
                 else:
                     self._on_done(val)
         except queue.Empty:
             pass
         if self.running():
+            self._show_live()
             el = time.time() - self.t_start
             prog = self.bar.progress
             est = self._run_estimate
@@ -2936,6 +3061,24 @@ class MainWindow(QWidget):
             self.bar.setToolTip(f"{self.t(self.phase_key)} - {fmt_time(el)}")
             self.bar.update()
             self._tb(max(0.01, self.bar.progress))
+
+    def _show_live(self):
+        """The generator's unfinished work in the result view, until the finished picture is there."""
+        if self.main_saved or self.live_file is None:
+            return
+        try:
+            seen = self.live_file.stat().st_mtime_ns
+            if seen == self._live_seen:
+                return
+            raw = self.live_file.read_bytes()
+        except OSError:         # not there yet / being replaced right now
+            return
+        w, h, shown = np.frombuffer(raw, np.int32, 3).tolist() if len(raw) >= 12 else (0, 0, 0)
+        if not w or len(raw) != 12 + 4 * w * h:
+            return
+        self._live_seen, self.live = seen, shown
+        self.res_pix = QPixmap.fromImage(QImage(raw[12:], w, h, 4 * w, QImage.Format.Format_RGBA8888_Premultiplied))
+        self.res_view.update()
 
     def _on_line(self, line):
         low = line.lower()
@@ -2985,7 +3128,7 @@ class MainWindow(QWidget):
             self._log("warn", self.t("vram_heavy"))
         if line.startswith("video memory is free again"):
             self._log("info", self.t("vram_ok"))
-        if line.startswith("device cpu") and not self._gpu_unsupported and not self.cpu_mode:
+        if line.startswith("device cpu") and not self._gpu_unsupported and not self._run_key.startswith(("cpu", "eng")):
             self._log("warn", self.t("no_cuda"))
 
     def _publish_main_result(self):
@@ -3024,12 +3167,13 @@ class MainWindow(QWidget):
                 self._log("warn", self.t("st_stopped_saved", n=self._run_n))
             elif self._stopped:
                 self._log("info", self.t("st_stopped"))
-            elif code in CRASH_CODES or self._gpu_lost:
+            elif (code in CRASH_CODES or self._gpu_lost) and not self._run_key.startswith("eng"):
                 self._log("error", self.t("error_crash", code=code))
             else:
                 self._log("error", self.t("error_exit", code=code))
             self.proc = None
             if not self.main_saved:      # nothing new: bring back the earlier results of this picture
+                self.res_pix = self.live = None
                 self._show_previous()
                 self.views_changed()
                 self.table.update()
@@ -3071,6 +3215,7 @@ class MainWindow(QWidget):
             self.table.update()
 
     def _show_result(self, png_path: Path, n):
+        self.live = None
         self.res_n = n
         if not png_path or not Path(png_path).exists():
             self.res_pix = None

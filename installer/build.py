@@ -2,6 +2,7 @@
 Builds the DRO2 Livery Painter Setup.exe (Inno Setup).
 
   python installer/build.py lock     # dev machine: pin the tested library versions -> installer/wheels.lock
+  python installer/build.py engine   # compile the processor engine into engine/bin (for running from source)
   python installer/build.py build    # stage the program + embedded Python, compile Setup.exe into build/out
 
 Setup.exe carries the program and an embedded Python (~15 MB). The big libraries (PyTorch with CUDA, PySide6, ...)
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -37,7 +39,7 @@ TORCH_VERSION = "2.14.1"
 PIP_VERSION = "26.3"               # runs from its wheel during installation only
 VARIANTS = ["cu130", "cu126", "cpu"]
 TOP = ["numpy", "pillow", "PySide6_Essentials"]     # + torch (per variant)
-APP_FILES = ["livery_app.py", "livery_gen.py", "livery_optimizer.py", "flat_palette.py", "LICENSE"]
+APP_FILES = ["livery_app.py", "livery_gen.py", "livery_optimizer.py", "flat_palette.py", "cpu_engine.py", "LICENSE"]
 APP_DIRS = ["assets", "data"]
 UA = {"User-Agent": "dro2-livery-painter-build"}
 
@@ -152,6 +154,15 @@ def find_iscc():
     raise SystemExit("Inno Setup 6 (ISCC.exe) not found")
 
 
+def engine(out=ROOT / "engine" / "bin"):
+    """Compile the fast processor engine with the C# compiler that comes with every Windows (.NET Framework 4)."""
+    csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    out.mkdir(parents=True, exist_ok=True)
+    subprocess.run([str(csc), "-nologo", "-optimize+", "-unsafe", "-platform:x64", "-target:exe", "-warnaserror+",
+                    f"-out:{out / 'LiveryEngine.exe'}", str(ROOT / "engine" / "LiveryEngine.cs")], check=True)
+    subprocess.run([str(out / "LiveryEngine.exe")], check=True)      # prints its version: it starts
+
+
 def build():
     ver = app_version()
     print(f"DRO2 Livery Painter {ver}")
@@ -163,6 +174,7 @@ def build():
             shutil.copy2(ROOT / f, STAGE / f)
     for d in APP_DIRS:
         shutil.copytree(ROOT / d, STAGE / d, ignore=shutil.ignore_patterns("__pycache__"))
+    engine(STAGE)
     shutil.copy2(INST / "setup_deps.py", STAGE / "setup_deps.py")
 
     # embedded Python + pip (pip runs straight from its wheel, so it is not installed into the program)
@@ -188,4 +200,4 @@ def build():
 
 
 if __name__ == "__main__":
-    {"lock": make_lock, "build": build}[sys.argv[1] if len(sys.argv) > 1 else "build"]()
+    {"lock": make_lock, "engine": engine, "build": build}[sys.argv[1] if len(sys.argv) > 1 else "build"]()
