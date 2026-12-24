@@ -830,6 +830,17 @@ sealed unsafe class Joint
 
     static float Sig(float v) { return (float)(1 / (1 + Math.Exp(-v))); }
 
+    /// Runs body(0..count-1) on all threads, each takes the next index as soon as it is free (Parallel.For hands them out in
+    /// growing portions: at the end most threads wait for the one that got the heavy tiles).
+    void Each(int count, Action<int> body)
+    {
+        int next = 0;
+        Parallel.For(0, Math.Min(count, po.MaxDegreeOfParallelism), po, _ =>
+        {
+            for (int i = Interlocked.Increment(ref next) - 1; i < count; i = Interlocked.Increment(ref next) - 1) body(i);
+        });
+    }
+
     public Dictionary<string, Array> Run()
     {
         int all = n + nm, len = all * NP; bool first = tag == "#1";
@@ -841,40 +852,62 @@ sealed unsafe class Joint
             for (int y = 0; y < views[v].H; y += Tile) for (int x = 0; x < views[v].W; x += Tile) jobs.Add(new[] { v, y, x });
         var lists = new List<int>[jobs.Count];
         for (int j = 0; j < lists.Length; j++) lists[j] = new List<int>();
+        const int Part = 64;           // layers per portion of the per-layer work
+        int parts = (all + Part - 1) / Part;
+        Action<int> prepare = i =>
+        {
+            int q = i * NP;
+            geo[i] = new Geo(b, p[q], p[q + 1], (float)Math.Exp(p[q + 2]), (float)Math.Exp(p[q + 3]), p[q + 4], kind[i]);
+            for (int k = 0; k < 3; k++) col[i * 4 + k] = fixedColour ? p[q + 5 + k] : Sig(p[q + 5 + k]);
+            col[i * 4 + 3] = IsMask(i) ? 1 : fixedColour ? p[q + 8] : aMin + (aMax - aMin) * Sig(p[q + 8]);
+        };
+        for (int i = 0; i < all; i++) prepare(i);
+        var order = new int[jobs.Count]; var cost = new int[jobs.Count];
         for (int it = 0; it < iters; it++)
         {
             float prog = it / (float)Math.Max(iters - 1, 1), soft = 1 - 0.6f * prog;
-            for (int i = 0; i < all; i++)
-            {
-                int q = i * NP;
-                geo[i] = new Geo(b, p[q], p[q + 1], (float)Math.Exp(p[q + 2]), (float)Math.Exp(p[q + 3]), p[q + 4], kind[i]);
-                for (int k = 0; k < 3; k++) col[i * 4 + k] = fixedColour ? p[q + 5 + k] : Sig(p[q + 5 + k]);
-                col[i * 4 + 3] = IsMask(i) ? 1 : fixedColour ? p[q + 8] : aMin + (aMax - aMin) * Sig(p[q + 8]);
-            }
             Bin(geo, lists, soft);
-            pool.Clear();
-            Parallel.For(0, jobs.Count, po,
-                () =>
+            for (int j = 0; j < order.Length; j++) { order[j] = j; cost[j] = -lists[j].Count; }
+            Array.Sort(cost, order);                       // the heaviest tiles first
+            pool.Clear(); int next = 0;
+            Parallel.For(0, Math.Min(order.Length, po.MaxDegreeOfParallelism), po, _ =>
+            {
+                int k = Interlocked.Increment(ref next) - 1;
+                if (k >= order.Length) return;
+                Work w = null;
+                lock (idle) if (idle.Count > 0) w = idle.Pop();
+                if (w == null) w = new Work { Gr = new double[len], G = geo }; else { Array.Clear(w.Gr, 0, len); w.Loss = 0; }
+                for (; k < order.Length; k = Interlocked.Increment(ref next) - 1)
                 {
-                    lock (idle) if (idle.Count > 0) { var w = idle.Pop(); Array.Clear(w.Gr, 0, len); w.Loss = 0; return w; }
-                    return new Work { Gr = new double[len], G = geo };
-                },
-                (j, st, w) => { TileStep(views[jobs[j][0]], jobs[j][1], jobs[j][2], lists[j], soft, col, w); return w; },
-                w => { lock (pool) pool.Add(w); });
-            Array.Clear(g, 0, len); double loss = 0;
-            foreach (var w in pool) { idle.Push(w); loss += w.Loss; for (int i = 0; i < len; i++) g[i] += w.Gr[i]; }
+                    int j = order[k];
+                    TileStep(views[jobs[j][0]], jobs[j][1], jobs[j][2], lists[j], soft, col, w);
+                }
+                lock (pool) pool.Add(w);
+            });
+            double loss = 0;
+            foreach (var w in pool) { idle.Push(w); loss += w.Loss; }
             // Adam with a cosine schedule
             float sch = 0.5f * (1 + (float)Math.Cos(Math.PI * it / iters)) * lr;
             double c1 = 1 - Math.Pow(0.9, it + 1), c2 = 1 - Math.Pow(0.99, it + 1);
-            for (int i = 0; i < len; i++)
+            Each(parts, part =>
             {
-                int k = i % NP;
-                if (k >= 5 && (fixedColour || IsMask(i / NP))) continue;
-                float e = (float)g[i], rate = k < 2 ? sch * canvas / 1400 : k < 5 ? 0.01f * sch : 0.03f * sch;
-                m[i] = 0.9f * m[i] + 0.1f * e; s[i] = 0.99f * s[i] + 0.01f * e * e;
-                p[i] -= (float)(rate * (m[i] / c1) / (Math.Sqrt(s[i] / c2) + 1e-8));
-            }
-            Limits();
+                int from = part * Part, to = Math.Min(all, from + Part);
+                Array.Clear(g, from * NP, (to - from) * NP);
+                foreach (var w in pool) { var gr = w.Gr; for (int i = from * NP; i < to * NP; i++) g[i] += gr[i]; }
+                for (int l = from; l < to; l++)
+                {
+                    int count = fixedColour || IsMask(l) ? 5 : NP;
+                    for (int k = 0; k < count; k++)
+                    {
+                        int i = l * NP + k;
+                        float e = (float)g[i], rate = k < 2 ? sch * canvas / 1400 : k < 5 ? 0.01f * sch : 0.03f * sch;
+                        m[i] = 0.9f * m[i] + 0.1f * e; s[i] = 0.99f * s[i] + 0.01f * e * e;
+                        p[i] -= (float)(rate * (m[i] / c1) / (Math.Sqrt(s[i] / c2) + 1e-8));
+                    }
+                    Limit(l);
+                    prepare(l);
+                }
+            });
             // placing takes a moment, polishing takes a while: during its first part the layers appear one after another
             float seen = first ? Math.Min(1, prog / 0.6f) : 1;
             if (!quiet && Live.Due(seen < 1 ? 250 : 1000))
@@ -897,20 +930,18 @@ sealed unsafe class Joint
 
     bool IsMask(int i) { return i >= at && i < at + nm; }
 
-    void Limits()
+    /// Keeps layer i within its bounds.
+    void Limit(int i)
     {
-        for (int i = 0; i < n + nm; i++)
-        {
-            int q = i * NP; float lo = IsMask(i) ? 0.6931472f : 0;
-            if (p[q + 2] < lo) p[q + 2] = lo;
-            if (p[q + 3] < lo) p[q + 3] = lo;
-            if (IsMask(i) || !b.IsLine[kind[i]]) continue;
-            p[q + 3] = Math.Min(p[q + 3], (float)Math.Log(b.RyCap((float)Math.Exp(p[q + 2]))));      // a line stays a line
-            if (fixedColour) continue;
-            float r = Sig(p[q + 5]), g = Sig(p[q + 6]), e = Sig(p[q + 7]), top = Math.Max(r, Math.Max(g, e));
-            if (top <= b.MaxValue) continue;                                                      // and stays dark
-            p[q + 5] = Logit(r * b.MaxValue / top); p[q + 6] = Logit(g * b.MaxValue / top); p[q + 7] = Logit(e * b.MaxValue / top);
-        }
+        int q = i * NP; float lo = IsMask(i) ? 0.6931472f : 0;
+        if (p[q + 2] < lo) p[q + 2] = lo;
+        if (p[q + 3] < lo) p[q + 3] = lo;
+        if (IsMask(i) || !b.IsLine[kind[i]]) return;
+        p[q + 3] = Math.Min(p[q + 3], (float)Math.Log(b.RyCap((float)Math.Exp(p[q + 2]))));      // a line stays a line
+        if (fixedColour) return;
+        float r = Sig(p[q + 5]), g = Sig(p[q + 6]), e = Sig(p[q + 7]), top = Math.Max(r, Math.Max(g, e));
+        if (top <= b.MaxValue) return;                                                          // and stays dark
+        p[q + 5] = Logit(r * b.MaxValue / top); p[q + 6] = Logit(g * b.MaxValue / top); p[q + 7] = Logit(e * b.MaxValue / top);
     }
 
     static float Logit(float v) { v = Math.Min(0.998f, Math.Max(0.002f, v)); return (float)Math.Log(v / (1 - v)); }
@@ -944,7 +975,7 @@ sealed unsafe class Joint
         float* a = stackalloc float[Tile * Tile * 4];     // adjoints
         for (int i = 0; i < Tile * Tile; i++) { c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = 0; c[i * 4 + 3] = 1; }
         float sp = soft * v.Px, isp = 1 / sp, mar = Sdf.Edge * sp;
-        int cnt = 0;
+        int cnt = 0; double lossSum = 0;       // summed here: the workers' own counters share cache lines
         fixed (int* pix = wk.Px) fixed (float* st = wk.Al) fixed (Geo* gp = wk.G) fixed (float* cp = col) fixed (double* gr = wk.Gr)
         fixed (float* tt = v.T, ww = v.Wt)
         {
@@ -985,8 +1016,9 @@ sealed unsafe class Joint
                     float eb = cc[i] - tt[f + i * hw], ew = eb + tr;
                     ad[i] = 2 * k * (eb + ew); sum += ew; sl += eb * eb + ew * ew;
                 }
-                ad[3] = 2 * k * sum; wk.Loss += k * sl;
+                ad[3] = 2 * k * sum; lossSum += k * sl;
             }
+            wk.Loss += lossSum;
             // backward: top -> bottom
             for (int l = ids.Count - 1; l >= 0; l--)
             {
