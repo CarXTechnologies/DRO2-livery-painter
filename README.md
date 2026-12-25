@@ -21,7 +21,7 @@ for the livery editor in **CarX Drift Racing Online 2**. Add the generated .json
 
 1. Open [Releases](https://github.com/CarXTechnologies/DRO2-livery-painter/releases/latest) and download
    `DRO2LiveryPainter-Setup-<version>.exe`.
-2. Run it. If Windows shows a warning - "More info" → "Run anyway". It can take some time for a signature to become 'trusted'.
+2. Run it. If Windows shows a warning - "More info" → "Run anyway".
 3. Choose the language and press "Install". It takes a few seconds, no internet and no administrator rights needed.
 
 To update, run the new installer over the old version: the settings are kept. Updating from 1.0.4 or older frees 3-5 GB:
@@ -95,8 +95,7 @@ The program and its installer don't use the internet.
 
 1. Откройте [Releases](https://github.com/CarXTechnologies/DRO2-livery-painter/releases/latest) и скачайте
    `DRO2LiveryPainter-Setup-<версия>.exe`.
-2. Запустите его. Если Windows предупредит - "Подробнее" → "Выполнить в любом случае". Чтобы подпись программы
-   стала "доверенной", может понадобиться время.
+2. Запустите его. Если Windows предупредит - "Подробнее" → "Выполнить в любом случае".
 3. Выберите язык и нажмите "Установить". Это займет несколько секунд, интернет и права администратора не нужны.
 
 Обновление - так же: запустите новый установщик поверх, настройки сохранятся. При обновлении с версии 1.0.4 и старше
@@ -174,17 +173,11 @@ The program and its installer don't use the internet.
 | `data/` | shape textures and their in-game vinyl ids |
 | `installer/` | Setup.exe build: Inno Setup script, pinned libraries, build script |
 
-## Code signing policy
+## Release builds
 
 Release builds (`DRO2LiveryPainter-Setup-<version>.exe`) are built from this repository by GitHub Actions
-([release.yml](.github/workflows/release.yml)). Once code signing is set up, they are signed with free code signing
-provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-- Committers and reviewers: [SergeiLeonidov](https://github.com/SergeiLeonidov)
-- Approvers: [SergeiLeonidov](https://github.com/SergeiLeonidov)
-
-Privacy: this program does not transfer any information to other networked systems unless specifically requested
-by the user. The libraries inside the installer are listed in [installer/wheels.lock](installer/wheels.lock).
+([release.yml](.github/workflows/release.yml)). They are not signed. The libraries inside the installer are listed in
+[installer/wheels.lock](installer/wheels.lock).
 
 ## License
 

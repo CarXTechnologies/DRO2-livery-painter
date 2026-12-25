@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QColorDialog, QFi
                                QPlainTextEdit, QSpinBox, QToolTip, QWidget, QWidgetAction)
 
 APP = "DRO2 Livery Painter"
-VERSION = "1.0.4"         # shown next to the logo; the installer and the release build take it from here
+VERSION = "1.1.0"         # shown next to the logo; the installer and the release build take it from here
 HERE = Path(__file__).resolve().parent
 ICONS = HERE / "assets" / "icons"
 FONTS = HERE / "assets" / "fonts"
@@ -145,23 +145,23 @@ STRINGS = {
         "tip_clean_edge": "For figures cut by the edge of the picture.\nOn - the sticker ends exactly at the edge.\n"
                           "Off - paint may go past it: cut ears or hair can look finished, but stray shapes may stick out.\n"
                           "The preview doesn't show what is past the edge, the game does.",
-        "tip_hand": "Hand - move the zoomed previews.\nHold Space for the hand with any tool. Wheel - zoom, double-click - reset the view.",
-        "tip_hi": "Quality zone - circle faces and important details, they get more layers.\n"
+        "tip_hand": "HAND\n\nMoves the zoomed previews.\nHold Space for the hand with any tool. Wheel - zoom, double-click - reset the view.",
+        "tip_hi": "QUALITY ZONE\n\nCircle faces and important details, they get more layers.\n"
                   "Click a zone to select and drag it, right-click or Delete removes it.\n"
                   "Right-click this button: ellipse or rectangle.",
-        "tip_lo": "Low-detail zone - areas that may be simplified, frees layers for the rest.\n"
+        "tip_lo": "LOW-DETAIL ZONE\n\nAreas that may be simplified, frees layers for the rest.\n"
                   "Click a zone to select and drag it, right-click or Delete removes it.\n"
                   "Right-click this button: ellipse or rectangle.",
-        "tip_cut": "Cut-out zone - everything inside becomes transparent and gets no layers. The picture file is not changed.\n"
+        "tip_cut": "CUT-OUT ZONE\n\nEverything inside becomes transparent and gets no layers. The picture file is not changed.\n"
                    "Click a zone to select and drag it, right-click or Delete removes it.\n"
                    "Right-click this button: ellipse, rectangle or lasso.\n"
                    "Lasso: click point by point, close it with a click on the first point or a double-click, Esc - cancel.",
-        "tip_bg_tool": "Remove a plain background: click it, and everything of this colour connected to that point becomes transparent.\n"
+        "tip_bg_tool": "BACKGROUND REMOVER\n\nClick a plain background, and everything of this colour connected to that point becomes transparent.\n"
                        "The same colour inside the character (eyes, clothes) stays. Gaps closed off by the character need a click of their own.\n"
                        "Too much or too little removed - move the tolerance slider. Right-click, Alt+click or Delete brings the background back.",
         "tolerance": "Tolerance",
         "cut_label": "Cut out", "cut_all": "Everything is cut out - there is nothing to paint",
-        "tip_clear": "Remove all zones",
+        "tip_clear": "CLEAR\n\nRemoves all zones and brings the removed background back.",
         "tip_bg": "Preview background colour - pick the colour of the car",
         "tip_path": "Choose another picture (or drop a file here)",
         "tip_generate": "Estimated time on this PC (learns from your previous runs)",
@@ -232,23 +232,23 @@ STRINGS = {
         "tip_clean_edge": "Для фигур, обрезанных краем картинки.\nВкл. - стикер заканчивается ровно по краю.\n"
                           "Выкл. - краска может выходить за край: обрезанные уши или волосы бывают похожи на целые, но могут торчать и лишние куски.\n"
                           "В превью то, что за краем, не видно, в игре видно.",
-        "tip_hand": "Рука - сдвиг приближенного превью.\nЗажмите Пробел - рука при любом инструменте. Колесо - зум, двойной клик - сброс вида.",
-        "tip_hi": "Зона качества - обведите лица и важные детали, там будет больше слоев.\n"
+        "tip_hand": "РУКА\n\nСдвигает приближенное превью.\nЗажмите Пробел - рука при любом инструменте. Колесо - зум, двойной клик - сброс вида.",
+        "tip_hi": "ЗОНА КАЧЕСТВА\n\nОбведите лица и важные детали, там будет больше слоев.\n"
                   "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
                   "ПКМ по этой кнопке - эллипс или прямоугольник.",
-        "tip_lo": "Зона экономии - что можно не детализировать, освобождает слои для остального.\n"
+        "tip_lo": "ЗОНА ЭКОНОМИИ\n\nТо, что можно не детализировать, освобождает слои для остального.\n"
                   "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
                   "ПКМ по этой кнопке - эллипс или прямоугольник.",
-        "tip_cut": "Зона отрезания - все внутри станет прозрачным, слои туда не уйдут. Файл картинки не меняется.\n"
+        "tip_cut": "ЗОНА ОТРЕЗАНИЯ\n\nВсе внутри станет прозрачным, слои туда не уйдут. Файл картинки не меняется.\n"
                    "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
                    "ПКМ по этой кнопке - эллипс, прямоугольник или лассо.\n"
                    "Лассо: ставьте точки кликами, замкните кликом по первой точке или двойным кликом, Esc - отмена.",
-        "tip_bg_tool": "Убрать однотонный фон: щелкните по нему - все место этого цвета, связанное с точкой, станет прозрачным.\n"
+        "tip_bg_tool": "УДАЛЕНИЕ ФОНА\n\nЩелкните по однотонному фону - все место этого цвета, связанное с точкой, станет прозрачным.\n"
                        "Такой же цвет внутри персонажа (глаза, одежда) останется. По просветам, замкнутым персонажем, щелкните отдельно.\n"
                        "Убралось лишнее или не все - подвиньте ползунок допуска. ПКМ, Alt+клик или Delete - вернуть фон.",
         "tolerance": "Допуск",
         "cut_label": "Отрезано", "cut_all": "Отрезана вся картинка - рисовать нечего",
-        "tip_clear": "Удалить все зоны",
+        "tip_clear": "ОЧИСТКА\n\nУдаляет все зоны и возвращает убранный фон.",
         "tip_bg": "Цвет фона превью - подберите под цвет машины",
         "tip_path": "Выбрать другую картинку (или перетащите файл сюда)",
         "tip_generate": "Оценка времени на этом ПК (уточняется по вашим прошлым генерациям)",
