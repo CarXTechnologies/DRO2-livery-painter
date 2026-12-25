@@ -623,6 +623,7 @@ def main(argv=None):
     ap.add_argument("--catalog", default=str(Path(__file__).parent / "data" / "vinyl_catalog.json"))
     ap.add_argument("--flat-colors", type=float, default=None, metavar="MERGE",
                     help="flat-colour mode: opaque layers in the picture's own palette; MERGE 0..100 = how strongly similar colours are merged")
+    ap.add_argument("--open-edge", action="store_true", help="paint may go past the edge of the picture (figures cut by it)")
     ap.add_argument("--stack-dump", help="file for periodic stack dumps (diagnosing a stuck run)")
     ap.add_argument("--live", help="file for pictures of the unfinished work (rewritten about once a second)")
     ap.add_argument("--no-background", action="store_true", help="don't yield to other programs")
@@ -667,7 +668,7 @@ def main(argv=None):
         target = straight * alpha[..., None] + np.asarray(bg, np.float32) * (1 - alpha[..., None])
         log(f"low-priority zones: {len(lows)}")
     rim = np.concatenate([alpha[:2].max(0), alpha[-2:].max(0), alpha[:, :2].max(1), alpha[:, -2:].max(1)])
-    FRAME["on"] = int((rim > 0.1).sum()) >= 6
+    FRAME["on"] = not args.open_edge and int((rim > 0.1).sum()) >= 6
     if FRAME["on"]:
         log("the figure touches the edge of the picture: the outside is kept clean")
     if args.flat_colors is not None:   # flat colours: palette + the target snapped to it (no in-between shades)

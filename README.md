@@ -53,6 +53,8 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
    For pictures with flat fills (logos, mascots, cel-shading) turn on **"FLAT COLORS"** at the bottom of the source:
    every layer takes exactly one of the picture's colors, no in-between shades or halos. The slider merges similar
    shades, and the source shows right away how the picture will be simplified.
+   If the figure is cut by the edge of the picture, **"CLEAN PICTURE EDGE"** makes the sticker end exactly there. Turned off,
+   paint may go past the edge: cut ears or hair can look finished, but stray shapes may stick out (visible only in the game).
 4. Press **"GENERATE"**. The button shows the time estimate, it learns from your previous runs. The unfinished picture
    is shown while it is being painted. A game running alongside makes the generation slower.
 5. The result is saved next to the picture (`name.gen900.json`). The table on the right shows variants with fewer

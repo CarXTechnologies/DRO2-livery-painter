@@ -117,7 +117,7 @@ STRINGS = {
         "method": "Shapes:",
         "methods": ["Ellipses only", "Ellipses + rectangles", "Ellipses + rectangles + triangles", "All + lines"],
         "layers": "Layers:", "masks": "Max masks", "lines_max": "Lines at most", "lines_pct": "% of layers",
-        "no_lines": "No lines in quality zones", "analyze": "Analysis: how many it needs",
+        "no_lines": "No lines in quality zones", "clean_edge": "Clean picture edge", "analyze": "Analysis: how many it needs",
         "generate": "GENERATE", "left": "~{t} left", "done_in": "Finished in {t}", "stop": "STOP",
         "source": "SOURCE", "result": "RESULT", "pick": "Select picture", "drop": "Drop the picture here",
         "result_empty": "The result will be here after it's finished generating", "n_layers": "{n} layers",
@@ -142,6 +142,9 @@ STRINGS = {
                        "the table gets smaller variants to choose from.",
         "tip_lines": "At most this share of the layers is spent on lines.",
         "tip_no_lines": "Don't put lines inside quality zones (faces and other fine details).",
+        "tip_clean_edge": "For figures cut by the edge of the picture.\nOn - the sticker ends exactly at the edge.\n"
+                          "Off - paint may go past it: cut ears or hair can look finished, but stray shapes may stick out.\n"
+                          "The preview doesn't show what is past the edge, the game does.",
         "tip_hand": "Hand - move the zoomed previews.\nHold Space for the hand with any tool. Wheel - zoom, double-click - reset the view.",
         "tip_hi": "Quality zone - circle faces and important details, they get more layers.\n"
                   "Click a zone to select and drag it, right-click or Delete removes it.\n"
@@ -201,7 +204,7 @@ STRINGS = {
         "method": "Формы:",
         "methods": ["Только эллипсы", "Эллипсы + прямоугольники", "Эллипсы + прямоугольники + треугольники", "Все + линии"],
         "layers": "Слоев:", "masks": "Макс. масок", "lines_max": "Линии не больше", "lines_pct": "% слоев",
-        "no_lines": "Без линий в зонах качества", "analyze": "Анализ: сколько слоев нужно",
+        "no_lines": "Без линий в зонах качества", "clean_edge": "Ровный край картинки", "analyze": "Анализ: сколько слоев нужно",
         "generate": "СГЕНЕРИРОВАТЬ", "left": "~{t} осталось", "done_in": "Завершено за {t}", "stop": "СТОП",
         "source": "ИСХОДНИК", "result": "РЕЗУЛЬТАТ", "pick": "Выбрать картинку", "drop": "Отпустите картинку здесь",
         "result_empty": "Результат появится здесь после генерации", "n_layers": "{n} слоев",
@@ -226,6 +229,9 @@ STRINGS = {
                        "в таблице появятся варианты поменьше.",
         "tip_lines": "Не больше этой доли слоев уйдет на линии.",
         "tip_no_lines": "Не ставить линии внутри зон качества (лица и другие мелкие детали).",
+        "tip_clean_edge": "Для фигур, обрезанных краем картинки.\nВкл. - стикер заканчивается ровно по краю.\n"
+                          "Выкл. - краска может выходить за край: обрезанные уши или волосы бывают похожи на целые, но могут торчать и лишние куски.\n"
+                          "В превью то, что за краем, не видно, в игре видно.",
         "tip_hand": "Рука - сдвиг приближенного превью.\nЗажмите Пробел - рука при любом инструменте. Колесо - зум, двойной клик - сброс вида.",
         "tip_hi": "Зона качества - обведите лица и важные детали, там будет больше слоев.\n"
                   "Клик по зоне - выделить и перетащить, ПКМ или Delete - удалить.\n"
@@ -2102,6 +2108,7 @@ class MainWindow(QWidget):
         self.sp_lines = Spin(self, 5, 100, 5, 50)
         self.lbl_lines_pct = Text(self, T("lines_pct"))
         self.ck_no_lines = CheckBox(self, T("no_lines"), True)
+        self.ck_edge = CheckBox(self, T("clean_edge"), True)
         # generate / stop
         self.bar = GenBar(self)
         self.stop_btn = StopButton(self)
@@ -2135,7 +2142,7 @@ class MainWindow(QWidget):
                      (self.lbl_method, "tip_method"), (self.sp_layers, "tip_layers"), (self.lbl_layers, "tip_layers"),
                      (self.sp_masks, "tip_masks"), (self.lbl_masks, "tip_masks"), (self.ck_analyze, "tip_analyze"),
                      (self.sp_lines, "tip_lines"), (self.lbl_lines, "tip_lines"), (self.lbl_lines_pct, "tip_lines"),
-                     (self.ck_no_lines, "tip_no_lines"), (self.tool_btns["pan"], "tip_hand"),
+                     (self.ck_no_lines, "tip_no_lines"), (self.ck_edge, "tip_clean_edge"), (self.tool_btns["pan"], "tip_hand"),
                      (self.tool_btns["hi"], "tip_hi"), (self.tool_btns["lo"], "tip_lo"), (self.tool_btns["cut"], "tip_cut"), (self.tool_btns["bg"], "tip_bg_tool"),
                      (self.tool_btns["clear"], "tip_clear"), (self.src_view.bg_btn, "tip_bg"),
                      (self.src_view.path_btn, "tip_path"), (self.bar, "tip_generate"), (self.stop_btn, "tip_stop"),
@@ -2149,7 +2156,7 @@ class MainWindow(QWidget):
         self.cb_preset.changed.connect(lambda i: self.sp_masks.sb.setValue(PRESET_MASKS[i]))
         for w in (self.sp_layers, self.sp_masks, self.sp_lines):
             w.valueChanged.connect(lambda _v: self.settings_changed())
-        for w in (self.ck_analyze, self.ck_no_lines):
+        for w in (self.ck_analyze, self.ck_no_lines, self.ck_edge):
             w.toggled.connect(lambda _v: self.settings_changed())
         self._lines_state()
         self.set_tool("hi")
@@ -2204,7 +2211,7 @@ class MainWindow(QWidget):
         place(self.lbl_layers, self.lbl_layers.want_w(), px(24), px(8))
         place(self.sp_layers, px(80), px(34), px(30))
         place(self.ck_analyze, self.ck_analyze.want_w(), px(24), 0)
-        # settings (right column): masks + lines, checkbox under them
+        # settings (right column): masks + lines, checkboxes under them
         cy = px(91)
         items = [(self.lbl_masks, self.lbl_masks.want_w(), px(24), px(7)), (self.sp_masks, px(70), px(34), px(28)),
                  (self.lbl_lines, self.lbl_lines.want_w(), px(24), px(7)), (self.sp_lines, px(70), px(34), px(9)),
@@ -2212,8 +2219,9 @@ class MainWindow(QWidget):
         x = W - px(33) - sum(i[1] + i[3] for i in items)
         for w, width, height, gap in items:
             place(w, width, height, gap)
-        wck = self.ck_no_lines.want_w()
-        self.ck_no_lines.setGeometry(W - px(35) - wck, px(124), wck, px(24))
+        wck = max(self.ck_no_lines.want_w(), self.ck_edge.want_w())
+        self.ck_no_lines.setGeometry(W - px(35) - wck, px(124), self.ck_no_lines.want_w(), px(24))
+        self.ck_edge.setGeometry(W - px(35) - wck, px(154), self.ck_edge.want_w(), px(24))
         # generate bar, stop
         self.bar.setGeometry(L, px(137), lw, px(44))
         self.stop_btn.setGeometry(rx, px(137), self.stop_btn.want_w(), px(44))
@@ -2530,7 +2538,8 @@ class MainWindow(QWidget):
         ui = self.settings.get("ui", {})
         ui.pop("device", None)              # versions with the CPU / GPU switch
         ui.update(preset=self.cb_preset.idx, method=self.cb_method.idx, layers=self.sp_layers.value(), analyze=self.ck_analyze.checked,
-                  masks=self.sp_masks.value(), lines=self.sp_lines.value(), no_lines=self.ck_no_lines.checked)
+                  masks=self.sp_masks.value(), lines=self.sp_lines.value(), no_lines=self.ck_no_lines.checked,
+                  clean_edge=self.ck_edge.checked)
         self.settings["ui"] = ui
         save_settings(self.settings)
 
@@ -2548,7 +2557,7 @@ class MainWindow(QWidget):
             for sp, k in ((self.sp_layers, "layers"), (self.sp_masks, "masks"), (self.sp_lines, "lines")):
                 if isinstance(ui.get(k), int):
                     sp.sb.setValue(ui[k])
-            for ck, k in ((self.ck_analyze, "analyze"), (self.ck_no_lines, "no_lines")):
+            for ck, k in ((self.ck_analyze, "analyze"), (self.ck_no_lines, "no_lines"), (self.ck_edge, "clean_edge")):
                 if isinstance(ui.get(k), bool):
                     ck.checked = ui[k]
                     ck.update()
@@ -2801,6 +2810,8 @@ class MainWindow(QWidget):
             if self.ck_no_lines.checked:
                 cmd += ["--no-lines-in-zones"]
         cmd += PRESET_ARGS[self.cb_preset.idx] + ["--masks", str(max(0, self.sp_masks.value()))]
+        if not self.ck_edge.checked:
+            cmd += ["--open-edge"]
         if self.flat_on:
             cmd += ["--flat-colors", str(self.flat_merge)]
         for z in self.zones:
