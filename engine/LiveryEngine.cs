@@ -125,6 +125,28 @@ struct Geo
     }
 }
 
+/// A mask only erases, so nothing in the preview shows that it reaches far beyond the figure - but in the game it moves the
+/// centre of the sticker and blows up its frame. The part that sticks out of the box is cut off, the other end stays put.
+static class MaskBox
+{
+    public static void Fit(float[] box, float th, ref float cx, ref float cy, ref float rx, ref float ry)
+    {
+        float c = (float)Math.Cos(th), s = (float)Math.Sin(th);
+        for (int step = 0; step < 12; step++)
+        {
+            float ex = Math.Abs(c) * rx + Math.Abs(s) * ry, ey = Math.Abs(s) * rx + Math.Abs(c) * ry;      // the frame the game sees
+            float l = box[0] - cx + ex, t = box[1] - cy + ey, r = cx + ex - box[2], b = cy + ey - box[3], over = Math.Max(Math.Max(l, r), Math.Max(t, b));
+            if (over < 0.01f) return;
+            float nx = over == l ? -1 : over == r ? 1 : 0, ny = nx != 0 ? 0 : over == t ? -1 : 1;
+            float kx = c * nx + s * ny, ky = -s * nx + c * ny;             // how much each axis of the mask points out there
+            bool first = Math.Abs(kx) * rx >= Math.Abs(ky) * ry; float k = first ? kx : ky, size = first ? rx : ry;
+            float cut = Math.Min(over / Math.Abs(k), 1.8f * size) / 2, move = k > 0 ? -cut : cut;
+            if (first) { rx = Math.Max(2, rx - cut); cx += c * move; cy += s * move; }
+            else { ry = Math.Max(2, ry - cut); cx -= s * move; cy += c * move; }
+        }
+    }
+}
+
 struct Grad { public float X, Y, Rx, Ry; }     // derivative of the distance by the local point and the half sizes
 
 static class Sdf
@@ -616,18 +638,19 @@ sealed unsafe class Masks
 {
     struct Cand { public float Cx, Cy, Rx, Ry, Th, Gain; public int Kind; }
     readonly Bank b; readonly ParallelOptions po; readonly int res, n, islands, tries, climb, seed; readonly float px, canvas, minGain, minSize;
-    readonly float[] good, bad; readonly int[] kinds; readonly double[] P;
+    readonly float[] good, bad, box; readonly int[] kinds; readonly double[] P;
 
     public Masks(Dictionary<string, Array> d, ParallelOptions po)
     {
         this.po = po; b = new Bank(d); var i = (int[])d["ints"]; var f = (float[])d["floats"];
         res = i[0]; n = i[1]; islands = i[2]; tries = i[3]; climb = i[4]; seed = i[5];
         canvas = f[0]; minGain = f[1]; minSize = f[2]; px = canvas / res;
-        good = (float[])d["good"]; bad = (float[])d["bad"]; kinds = (int[])d["kinds"]; P = new double[res * (res + 1)];
+        good = (float[])d["good"]; bad = (float[])d["bad"]; kinds = (int[])d["kinds"]; box = (float[])d["mask_box"]; P = new double[res * (res + 1)];
     }
 
     void Rate(ref Cand c)
     {
+        MaskBox.Fit(box, c.Th, ref c.Cx, ref c.Cy, ref c.Rx, ref c.Ry);
         float rx = c.Rx / px, ry = c.Ry / px, cx = c.Cx / px, cy = c.Cy / px, co = (float)Math.Cos(c.Th), si = (float)Math.Sin(c.Th);
         int type = b.Type[c.Kind];
         float ey = Math.Abs(si) * rx + Math.Abs(co) * ry; double s = 0;
@@ -810,7 +833,7 @@ sealed unsafe class Joint
     readonly Bank b; readonly ParallelOptions po;
     readonly int n, nm, at, iters; readonly bool fixedColour;
     readonly float lr, canvas, aMin, aMax; readonly string tag; readonly bool quiet;
-    readonly float[] p; readonly int[] kind; readonly List<View> views = new List<View>();
+    readonly float[] p, box; readonly int[] kind; readonly List<View> views = new List<View>();
 
     public Joint(Dictionary<string, Array> d, ParallelOptions po)
     {
@@ -818,6 +841,7 @@ sealed unsafe class Joint
         var i = (int[])d["ints"]; var f = (float[])d["floats"];
         n = i[0]; nm = i[1]; at = i[2]; iters = i[3]; fixedColour = i[4] != 0; quiet = i[5] != 0; tag = "#" + (char)i[6];
         canvas = f[0]; lr = f[1]; aMin = f[2]; aMax = f[3];
+        box = (float[])d["mask_box"];
         p = (float[])d["params"]; kind = (int[])d["kind"];     // painting order: base layers, masks (nm from `at`), the rest
         for (int k = 0; d.ContainsKey("view" + k); k++)
         {
@@ -936,7 +960,15 @@ sealed unsafe class Joint
         int q = i * NP; float lo = IsMask(i) ? 0.6931472f : 0;
         if (p[q + 2] < lo) p[q + 2] = lo;
         if (p[q + 3] < lo) p[q + 3] = lo;
-        if (IsMask(i) || !b.IsLine[kind[i]]) return;
+        if (IsMask(i))
+        {
+            float rx = (float)Math.Exp(p[q + 2]), ry = (float)Math.Exp(p[q + 3]), was = rx, was2 = ry;
+            MaskBox.Fit(box, p[q + 4], ref p[q], ref p[q + 1], ref rx, ref ry);
+            if (rx != was) p[q + 2] = (float)Math.Log(rx);
+            if (ry != was2) p[q + 3] = (float)Math.Log(ry);
+            return;
+        }
+        if (!b.IsLine[kind[i]]) return;
         p[q + 3] = Math.Min(p[q + 3], (float)Math.Log(b.RyCap((float)Math.Exp(p[q + 2]))));      // a line stays a line
         if (fixedColour) return;
         float r = Sig(p[q + 5]), g = Sig(p[q + 6]), e = Sig(p[q + 7]), top = Math.Max(r, Math.Max(g, e));

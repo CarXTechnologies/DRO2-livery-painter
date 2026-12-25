@@ -202,6 +202,7 @@ def zone_mask(hw, zones, k, feather=0.0, weighted=False):
 # a figure cut by the edge of the picture: without this the layers stick out past that edge, unseen in the preview.
 # greedy = width of the watched strip (share of the canvas), size = raster of the polishing view (canvas / 4 on every side)
 FRAME = {"on": False, "greedy": 0.08, "size": 384, "weight": 1.0}
+MASK_BOX = []         # x0, y0, x1, y1 in canvas px: masks don't reach further (set for every picture)
 ZONE_MAX_CROPS = 6   # joint optimisation renders every close-up on every step: dozens of zones would cost hours
 
 
@@ -667,6 +668,9 @@ def main(argv=None):
         straight = simplify_zones(straight, alpha, lows, P, faces)
         target = straight * alpha[..., None] + np.asarray(bg, np.float32) * (1 - alpha[..., None])
         log(f"low-priority zones: {len(lows)}")
+    ys, xs = np.nonzero(alpha.max(1) > 0.1)[0], np.nonzero(alpha.max(0) > 0.1)[0]
+    if len(xs):       # canvas px = target px here
+        MASK_BOX[:] = [xs[0] - 0.02 * P, ys[0] - 0.02 * P, xs[-1] + 1 + 0.02 * P, ys[-1] + 1 + 0.02 * P]
     rim = np.concatenate([alpha[:2].max(0), alpha[-2:].max(0), alpha[:, :2].max(1), alpha[:, -2:].max(1)])
     FRAME["on"] = not args.open_edge and int((rim > 0.1).sum()) >= 6
     if FRAME["on"]:

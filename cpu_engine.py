@@ -177,7 +177,8 @@ def joint_opt(g, shapes, target, wmap, canvas_px, faces, iters, res, face_res, l
         view((-M, -M, canvas_px + M, canvas_px + M), (s, s), np.zeros((4, s, s), np.float32), w, 1.5 ** 2)
     extra, live = _live(g)
     r = _run(1, {**_bank(g), **job, **extra, "ints": np.array([n, nm, at, iters, flat, not tag.startswith(("#1", "#2")), ord(tag[-1]) if tag else 48], np.int32),
-                 "floats": np.array([canvas_px, lr, g.A_MIN, g.A_MAX], np.float32), "params": p, "kind": kind}, log, live)["params"].reshape(-1, 9)
+                 "floats": np.array([canvas_px, lr, g.A_MIN, g.A_MAX], np.float32), "params": p, "kind": kind,
+                 "mask_box": _mask_box(g, canvas_px)}, log, live)["params"].reshape(-1, 9)
     parts = [(shapes, np.concatenate([r[:at], r[at + nm:]]), not flat)] + ([(masks, r[at:at + nm], False)] if nm else [])
     for s, v, colours in parts:
         s.cx, s.cy, s.lrx, s.lry, s.th = (v[:, i].copy() for i in range(5))
@@ -197,12 +198,17 @@ def prune(g, shapes_json, target, wmap, bg, canvas_px, n_keep, refit, frac=0.01)
     return list(zip(r["id"].tolist(), r["col"].reshape(-1, 3)))
 
 
+def _mask_box(g, canvas_px):
+    """Masks stay inside this box (x0, y0, x1, y1): the figure and a little around it."""
+    return np.array(g.MASK_BOX or (0, 0, canvas_px, canvas_px), np.float32)
+
+
 def place_masks(g, good, bad, canvas_px, n_masks, seed, min_gain, min_size):
     """good / bad [res, res]: what the masks should erase and what they must not touch. -> shapes, share of `good` erased."""
     res, total = good.shape[0], float(good.sum())
     kinds = [0] + [g.kind_of_path(p) for p in g.MASK_SHAPES if g.kind_of_path(p) is not None]
     r = _run(3, {**_bank(g), "ints": np.array([res, n_masks, 48, 60, 300, seed], np.int32),
-                 "floats": np.array([canvas_px, min_gain, min_size], np.float32), "good": good, "bad": bad,
+                 "floats": np.array([canvas_px, min_gain, min_size], np.float32), "good": good, "bad": bad, "mask_box": _mask_box(g, canvas_px),
                  "kinds": np.array(kinds, np.int32)}, print)
     return {k: r[k] for k in ("cx", "cy", "rx", "ry", "th", "kind")}, 1 - float(r["good"].sum()) / max(total, 1e-9)
 
