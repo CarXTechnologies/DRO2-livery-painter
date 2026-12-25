@@ -14,7 +14,7 @@ for the livery editor in **CarX Drift Racing Online 2**. Add the generated .json
 ### Requirements
 
 - Windows 10 or 11 (64-bit).
-- Any modern processor: 900 layers take from half a minute to a few minutes. A graphics card is not needed.
+- Any modern processor: 900 layers take from about 10 seconds to a couple of minutes. A graphics card is not needed.
 - About 150 MB of disk space.
 
 ### Installation
@@ -32,11 +32,12 @@ To uninstall: Windows Settings → Apps → DRO2 Livery Painter.
 
 - Best: a PNG with a transparent background (for example, a character without background).
 - Transparent background costs no layers. A picture without transparency is painted entirely, background included. Overall quality will be much lower.
+- The background is a plain color? Remove it right in the program with the **eyedropper** (see below).
 
 ### How to use
 
 1. Drop a picture onto the window or click the "SOURCE" panel.
-2. Choose the **preset** (Fast / Balanced / Quality), the **shapes** to paint with and the number of
+2. Choose the **preset** (Fast / Balanced / Quality / Max quality), the **shapes** to paint with and the number of
    **layers** (usually 900; the game allows 3000 layers per car). Balanced is recommended.
 3. For the best quality, mark **zones** with the tools left of the source:
    - quality zone - faces and important small details get more layers;
@@ -88,7 +89,7 @@ The program and its installer don't use the internet.
 ### Что нужно
 
 - Windows 10 или 11 (64-бит).
-- Любой современный процессор: 900 слоев занимают от полуминуты до нескольких минут. Видеокарта не нужна.
+- Любой современный процессор: 900 слоев занимают от 10 секунд до пары минут. Видеокарта не нужна.
 - Около 150 МБ места на диске.
 
 ### Установка
@@ -107,11 +108,12 @@ The program and its installer don't use the internet.
 - Лучше всего - PNG с прозрачным фоном (например, персонаж без фона).
 - Прозрачный фон слоев не тратит. Картинка без прозрачности будет нарисована целиком, вместе с фоном, и общее
   качество будет заметно ниже.
+- Фон однотонный? Уберите его прямо в программе **пипеткой** (см. ниже).
 
 ### Как пользоваться
 
 1. Перетащите картинку в окно или щелкните по панели "ИСХОДНИК".
-2. Выберите **пресет** (Быстро / Баланс / Качество), **формы** (какими фигурами рисовать) и число **слоев**
+2. Выберите **пресет** (Быстро / Баланс / Качество / Макс. качество), **формы** (какими фигурами рисовать) и число **слоев**
    (обычно 900; лимит игры - 3000 слоев на машину). Рекомендуется пресет "Баланс".
 3. Для лучшего качества отметьте **зоны** инструментами слева от исходника:
    - зона качества - лица и важные мелкие детали, туда уйдет больше слоев;
@@ -123,9 +125,8 @@ The program and its installer don't use the internet.
    прозрачным, а такой же цвет внутри персонажа (глаза, одежда) останется. По просветам, замкнутым персонажем, щелкните
    отдельно. Ползунок задает, насколько близким должен быть цвет.
 
-   Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны на панели инструментов - форма (эллипс / прямоугольник,
-   для зоны отрезания еще и лассо),
-   правый клик по зоне или Delete - удалить.
+   Обведите зону мышью - на ней появится ползунок силы. Правый клик по кнопке зоны на панели инструментов - форма
+   (эллипс / прямоугольник, для зоны отрезания еще и лассо), правый клик по зоне или Delete - удалить.
    Для картинок с плоскими заливками (логотипы, маскоты, cel-shading) включите **"ПЛОСКИЕ ЦВЕТА"** внизу исходника:
    каждый слой возьмет ровно один из цветов картинки, без промежуточных оттенков и ореолов. Ползунок сводит похожие
    оттенки, а исходник сразу показывает, как картинка упростится.
